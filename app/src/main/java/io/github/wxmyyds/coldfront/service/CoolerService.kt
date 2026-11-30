@@ -140,6 +140,7 @@ class CoolerService : Service() {
     }
 
     private suspend fun handleCommand(intent: Intent?) {
+        val requestVersion = ble.connectionRequests.version
         when (intent?.action) {
             ACTION_START_AUTO -> {
                 val id = intent.getStringExtra(EXTRA_PROFILE_ID) ?: run { stopSelfSafely(); return }
@@ -150,7 +151,7 @@ class CoolerService : Service() {
                     stopSelfSafely()
                     return
                 }
-                activate(profile)
+                activate(profile, requestVersion)
             }
             ACTION_STOP, ACTION_SWITCH_TO_MANUAL -> {
                 val controlTarget = if (intent.hasExtra(EXTRA_CONTROL_SESSION)) {
@@ -187,7 +188,7 @@ class CoolerService : Service() {
             ACTION_RECONNECT, null -> {
                 // START_STICKY may deliver a null Intent. Recover only an explicitly saved target.
                 val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                activate(profile)
+                activate(profile, requestVersion)
             }
             ACTION_VALIDATE_TARGET -> {
                 // A flow emission can be stale by the time this command runs; read storage again.
@@ -197,7 +198,14 @@ class CoolerService : Service() {
         }
     }
 
-    private fun activate(profile: CoolerProfile) {
+    private fun activate(profile: CoolerProfile, requestVersion: Long) {
+        // A user may connect or disconnect while service storage is suspended. Keep that newer
+        // intent even if its session has already failed by the time the profile read completes.
+        if (!ble.connectionRequests.isCurrent(requestVersion)) {
+            Log.d(TAG, "Ignoring service activation superseded during profile access")
+            if (target == null) stopSelfSafely()
+            return
+        }
         // Clear stale UI link-loss state so it cannot resume a second session after the service connects.
         ble.clearLinkLoss()
         stopping = false

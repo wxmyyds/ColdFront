@@ -29,6 +29,8 @@ import io.github.wxmyyds.coldfront.domain.CoolerDevice
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerTelemetryReducer
+import io.github.wxmyyds.coldfront.domain.ConnectionFailure
+import io.github.wxmyyds.coldfront.domain.ConnectionStage
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.HallMode
 import io.github.wxmyyds.coldfront.domain.Jacket6ProProtocol
@@ -57,7 +59,6 @@ private const val OP_TIMEOUT_MS = 2500L
 private const val READ_TIMEOUT_MS = 2500L
 private const val CONNECT_TIMEOUT_MS = 15000L
 private const val DISCOVERY_TIMEOUT_MS = 10000L
-private const val INIT_TIMEOUT_MS = 30000L
 /** 灯效未知时重试读取的最小间隔。通道能否安全复用由队列回调状态决定，与该间隔无关。 */
 private const val LIGHT_READ_RETRY_MS = 4000L
 /** 设备返回未知灯效时，下发默认灯效命令的最小间隔，避免反复写入。 */
@@ -79,6 +80,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
 
     private class Session(val id: Long, scope: CoroutineScope) {
+        val startedAtMs = SystemClock.elapsedRealtime()
+        var stage = ConnectionStage.CONNECTING
+        var lastOperation: String? = null
         var gatt: BluetoothGatt? = null
         val characteristics = mutableMapOf<UUID, BluetoothGattCharacteristic>()
         val generations = mutableMapOf<Control, Long>()
@@ -109,15 +113,30 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private var nextSessionId = SystemClock.elapsedRealtimeNanos()
     private var nextRgbRequestId = 0L
     private var pendingRgb: RgbWriteState? = null
+    internal val connectionRequests = ConnectionRequests()
 
     private val operations = GattOperationQueue(
         onTimeout = { owner ->
-            session?.takeIf { it.gatt === owner }?.let { fail(it, "GATT callback timeout") }
+            session?.takeIf { it.gatt === owner }?.let {
+                fail(it, "GATT callback timeout: ${it.lastOperation}")
+            }
         },
         onQuarantined = { owner ->
             // Preserve the queue boundary and report the loss instead of showing stale telemetry.
             session?.takeIf { it.gatt === owner && ready(it) }?.let {
                 _state.update { state -> state.copy(telemetryDegraded = true) }
+            }
+        },
+        onDiagnostic = { owner, target, kind, message ->
+            session?.takeIf { it.gatt === owner }?.let { s ->
+                val targetName = when (target) {
+                    is BluetoothGattCharacteristic -> "service=${target.service?.uuid} characteristic=${target.uuid}"
+                    is BluetoothGattDescriptor -> "service=${target.characteristic.service?.uuid} " +
+                        "characteristic=${target.characteristic.uuid} descriptor=${target.uuid}"
+                    else -> "remote-rssi"
+                }
+                s.lastOperation = "$kind $targetName"
+                Log.d(TAG, "session=${s.id} stage=${s.stage} ${s.lastOperation} $message")
             }
         },
     )
@@ -313,14 +332,15 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     }
 
     private fun connectInternal(address: String, type: CoolerDeviceType, name: String?) {
-        // connectInternal owns transitions out of DISCONNECTED and FAILED and always creates the
-        // new session. The internal resume path consumes its record before calling here;
-        // explicit entry points clear theirs on Main before calling it.
+        val normalizedAddress = address.trim().uppercase(java.util.Locale.ROOT)
+        if (!connectionRequests.begin(_state.value, normalizedAddress, type)) {
+            Log.d(TAG, "Reusing session=${session?.id} for $normalizedAddress")
+            return
+        }
         stopScanInternal()
         disconnectInternal()
         val s = Session(++nextSessionId, scope)
         session = s
-        val normalizedAddress = address.trim().uppercase(java.util.Locale.ROOT)
         _state.value = CoolerLiveState(
             connection = ConnectionState.CONNECTING,
             connectionSessionId = s.id,
@@ -328,6 +348,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             deviceName = name ?: type.deviceName,
             deviceAddress = normalizedAddress,
         )
+        Log.i(TAG, "session=${s.id} stage=${s.stage} connecting address=$normalizedAddress type=$type")
         if (!BlePermissionManager.hasConnectPermission(context) || !isBluetoothEnabled ||
             !BluetoothAdapter.checkBluetoothAddress(normalizedAddress)
         ) {
@@ -381,6 +402,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     }
 
     fun disconnect() = onMain {
+        connectionRequests.invalidate()
         lastLinkLoss = null
         disconnectInternal()
         _state.value = CoolerLiveState(connection = ConnectionState.DISCONNECTED)
@@ -413,11 +435,13 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     private fun fail(s: Session, reason: String) {
         if (session !== s) return
-        Log.w(TAG, reason)
+        Log.w(TAG, "session=${s.id} stage=${s.stage} elapsedMs=${SystemClock.elapsedRealtime() - s.startedAtMs} " +
+            "operation=${s.lastOperation} reason=$reason")
         val previous = _state.value
         disconnectInternal()
         _state.value = CoolerLiveState(
             connection = ConnectionState.FAILED,
+            connectionFailure = ConnectionFailure(s.stage, reason),
             connectionSessionId = previous.connectionSessionId,
             deviceType = previous.deviceType,
             deviceName = previous.deviceName,
@@ -440,6 +464,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     private fun callbackFor(s: Session) = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(g: BluetoothGatt, status: Int, newState: Int) = dispatch(s, g) {
+            Log.d(TAG, "session=${s.id} stage=${s.stage} connectionCallback status=$status newState=$newState")
             if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 val previous = _state.value
                 if (previous.isConnected) {
@@ -462,6 +487,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             when (newState) {
                 BluetoothProfile.STATE_CONNECTED -> {
                     if (_state.value.connection != ConnectionState.CONNECTING) return@dispatch
+                    s.stage = ConnectionStage.DISCOVERING
                     _state.update { it.copy(connection = ConnectionState.DISCOVERING) }
                     armTimeout(s, DISCOVERY_TIMEOUT_MS, "Service discovery timed out")
                     s.discoveryRequested = true
@@ -473,6 +499,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         }
 
         override fun onServicesDiscovered(g: BluetoothGatt, status: Int) = dispatch(s, g) {
+            Log.d(TAG, "session=${s.id} stage=${s.stage} servicesCallback status=$status")
             if (!s.discoveryRequested || s.initializing || _state.value.connection != ConnectionState.DISCOVERING) return@dispatch
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 fail(s, "Service discovery failed: $status")
@@ -520,7 +547,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                     .filter { s.characteristics[it]?.let(::readable) == true }
                     .toSet()
                 s.initializing = true
-                armTimeout(s, INIT_TIMEOUT_MS, "Initialization timed out")
+                s.stage = ConnectionStage.INITIALIZING
+                // Setup is a finite sequence of individually bounded operations. A fixed total
+                // deadline must not interrupt a later operation that is still within its budget.
+                s.timeoutJob?.cancel()
                 s.initJob = scope.launch {
                     try {
                         initialize(s)
@@ -538,16 +568,16 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         }
 
         override fun onCharacteristicWrite(g: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) = dispatch(s, g) {
-            operations.complete(g, characteristic, GattOperationQueue.Kind.WRITE, GattOperationQueue.Result(status == BluetoothGatt.GATT_SUCCESS))
+            operations.complete(g, characteristic, GattOperationQueue.Kind.WRITE, GattOperationQueue.Result(status == BluetoothGatt.GATT_SUCCESS, status = status))
         }
 
         override fun onDescriptorWrite(g: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) = dispatch(s, g) {
-            operations.complete(g, descriptor, GattOperationQueue.Kind.DESCRIPTOR, GattOperationQueue.Result(status == BluetoothGatt.GATT_SUCCESS))
+            operations.complete(g, descriptor, GattOperationQueue.Kind.DESCRIPTOR, GattOperationQueue.Result(status == BluetoothGatt.GATT_SUCCESS, status = status))
         }
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) = dispatch(s, g) {
             val success = status == BluetoothGatt.GATT_SUCCESS
-            if (operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi))) {
+            if (operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi, status = status))) {
                 _state.update { it.copy(rssi = rssi.takeIf { success }) }
             }
         }
@@ -576,7 +606,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     private fun readCallback(s: Session, g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) = dispatch(s, g) {
         val success = status == BluetoothGatt.GATT_SUCCESS
-        if (operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value)) && success) {
+        if (operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value, status = status)) && success) {
             handleData(s, ch.uuid, value)
         }
     }
@@ -599,26 +629,21 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     )
 
     private suspend fun initialize(s: Session) {
-        for (uuid in telemetryUuids) {
-            if (!owns(s)) return
-            val ch = s.characteristics[uuid] ?: continue
-            val subscribed = enableNotification(s, ch)
-            if (!owns(s)) return
-            if (!subscribed) Log.w(TAG, "Optional subscription unavailable: $uuid")
-        }
-        // Read each discovered readable configuration once after connection. A failed or unparsed
-        // reply leaves that control unknown or unavailable until a later read or notification.
-        for (uuid in s.requiredConfiguration) {
-            if (!owns(s)) return
-            val ch = s.characteristics[uuid] ?: continue
-            // A timed-out lane remains blocked until its old callback drains. The poller waits for
-            // the availability event instead of probing or promoting the marker.
-            val ok = readIfReadable(s, ch, poisonOnTimeout = false, quarantineOnTimeout = false)
-            if (!owns(s)) return
-            if (!ok) Log.w(TAG, "Initial configuration read unavailable: $uuid")
-        }
-        if (!owns(s)) return
+        val initialized = initializeConnection(
+            subscriptions = telemetryUuids.mapNotNull { s.characteristics[it] },
+            configuration = s.requiredConfiguration.mapNotNull { s.characteristics[it] },
+            isCurrent = { owns(s) },
+            subscribe = { enableNotification(s, it) },
+            // Initial reads leave configuration unknown on failure. A timed-out read lane remains
+            // blocked until its old callback drains; the poller waits for that availability event.
+            read = { readIfReadable(s, it, poisonOnTimeout = false, quarantineOnTimeout = false) },
+            onSubscriptionUnavailable = { Log.w(TAG, "session=${s.id} Subscription rejected: ${it.uuid}") },
+            onConfigurationUnavailable = { Log.w(TAG, "session=${s.id} Initial read unavailable: ${it.uuid}") },
+        )
+        if (!initialized) return
         s.timeoutJob?.cancel()
+        s.stage = ConnectionStage.CONNECTED
+        Log.i(TAG, "session=${s.id} stage=${s.stage} elapsedMs=${SystemClock.elapsedRealtime() - s.startedAtMs}")
         val beforeConnected = _state.value
         _state.update {
             it.copy(
@@ -734,7 +759,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         val indicate = ch.properties and BluetoothGattCharacteristic.PROPERTY_INDICATE != 0
         if (!notify && !indicate) return true
         val descriptor = ch.getDescriptor(CCC_DESCRIPTOR_UUID) ?: return false
-        return operations.execute(g, descriptor, GattOperationQueue.Kind.DESCRIPTOR, OP_TIMEOUT_MS,
+        return operations.execute(g, descriptor, GattOperationQueue.Kind.DESCRIPTOR, SUBSCRIPTION_TIMEOUT_MS,
             isCurrent = { owns(s) && s.characteristics[ch.uuid] === ch && fresh() },
             start = {
                 beforeSubscribe()
@@ -1169,6 +1194,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     /** Reset transport and published state without destroying the reusable process scope. */
     fun release() = onMain {
+        connectionRequests.invalidate()
         stopScanInternal()
         disconnectInternal()
         _state.value = CoolerLiveState(connection = ConnectionState.DISCONNECTED)

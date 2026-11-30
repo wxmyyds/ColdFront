@@ -79,14 +79,17 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         backgroundResume.attach()
+        val startupRequestVersion = ble.connectionRequests.version
         viewModelScope.launch {
-            // 启动时只尝试连接一次配置的默认设备。默认设备只能在成功连接后设置，权限和适配器当时已可用；本次失败只报告错误，不会重试。
+            // Read once, and abandon startup if any newer connection/disconnect intent arrived.
+            // A manual attempt that has already failed still supersedes this older request.
             val profile = try {
                 profileRepo.loadDefaultProfile()
             } catch (e: IOException) {
                 reportStorageError(e)
                 return@launch
             }
+            if (!ble.connectionRequests.isCurrent(startupRequestVersion)) return@launch
             val target = startupConnectTarget(profile, ble.hasRunningSession()) ?: return@launch
             ble.connectByAddress(target.macAddress, target.deviceType)
         }

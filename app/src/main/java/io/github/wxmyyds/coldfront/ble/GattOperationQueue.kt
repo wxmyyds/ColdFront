@@ -25,6 +25,8 @@ internal class GattOperationQueue(
     // Retry once after an explicit platform rejection or failed callback. Acceptance still requires its callback.
     private val retryDelayMs: Long = 120,
     private val onQuarantined: (owner: Any) -> Unit = {},
+    private val onDiagnostic: (owner: Any, target: Any, kind: Kind, message: String) -> Unit = { _, _, _, _ -> },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     enum class Kind { READ, WRITE, DESCRIPTOR, RSSI }
 
@@ -32,6 +34,7 @@ internal class GattOperationQueue(
         val success: Boolean,
         val value: ByteArray = byteArrayOf(),
         val rssi: Int? = null,
+        val status: Int? = null,
     )
 
     private class Pending(val owner: Any, val target: Any, val kind: Kind) {
@@ -139,14 +142,20 @@ internal class GattOperationQueue(
                 val operation = Pending(owner, target, kind)
                 check(pending == null)
                 pending = operation
+                val startedAt = nowMs()
                 val accepted = try {
                     start()
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    onDiagnostic(owner, target, kind, "attempt=${attempt + 1} exception=$e")
                     false
                 }
+                onDiagnostic(owner, target, kind, "attempt=${attempt + 1} accepted=$accepted timeoutMs=$timeoutMs")
                 if (accepted) {
                     val callback = withTimeoutOrNull(timeoutMs) { operation.completion.await() }
                     clear(operation)
+                    onDiagnostic(owner, target, kind,
+                        "attempt=${attempt + 1} elapsedMs=${nowMs() - startedAt} " +
+                            "success=${callback?.success} status=${callback?.status} timeout=${callback == null}")
                     if (callback == null) {
                         // Do not retry after timeout. Android callbacks carry no generation, so the
                         // lane stays blocked until teardown or the old callback drains.

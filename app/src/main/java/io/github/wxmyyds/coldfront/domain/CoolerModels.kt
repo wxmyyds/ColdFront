@@ -122,11 +122,17 @@ enum class ConnectionState(val labelZh: String, val labelEn: String) {
     FAILED("连接失败", "Failed"),
 }
 
+/** Stage retained with a failure, including setup after Android has already connected. */
+enum class ConnectionStage { CONNECTING, DISCOVERING, INITIALIZING, CONNECTED }
+
+data class ConnectionFailure(val stage: ConnectionStage, val reason: String)
+
 /**
  * 散热器实时状态（UI 与 Service 共享）。
  */
 data class CoolerLiveState(
     val connection: ConnectionState = ConnectionState.DISCONNECTED,
+    val connectionFailure: ConnectionFailure? = null,
     val temperatureC: Float? = null,
     val fanPercent: Int = 0,
     /**
