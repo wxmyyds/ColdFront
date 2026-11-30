@@ -17,7 +17,7 @@ adb install -r -g "$RUNNER_TEMP/ColdFront-release-smoke.apk"
 # before running the same instrumentation class against the optimized release app.
 test_apk=$(find app/build/outputs/apk/androidTest -name '*androidTest*.apk' -type f | head -1)
 test -n "$test_apk"
-adb install -r -g "$test_apk"
+adb install -r -t -g "$test_apk"
 adb shell am force-stop io.github.wxmyyds.coldfront
 adb shell am force-stop io.github.wxmyyds.coldfront.test
 

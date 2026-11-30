@@ -128,7 +128,7 @@ class TopLevelPagerTest {
         select(2)
         compose.runOnIdle { assertEquals(savedScroll, scrollStates.getValue(2).value) }
         compose.onNodeWithTag("edit-2").performScrollTo()
-        compose.onNodeWithTag("draft-2").assertTextEquals("Draft 1")
+        compose.onNodeWithTag("edit-2").assertTextEquals("Draft 1")
     }
 
     @Test
@@ -203,6 +203,6 @@ class TopLevelPagerTest {
         restoration.emulateSavedInstanceStateRestore()
         compose.waitForIdle()
         compose.runOnIdle { assertEquals(2, pager.settledPage) }
-        compose.onNodeWithTag("draft-2").assertTextEquals("Draft 1")
+        compose.onNodeWithTag("edit-2").assertTextEquals("Draft 1")
     }
 }

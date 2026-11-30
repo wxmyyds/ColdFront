@@ -1,6 +1,8 @@
 package io.github.wxmyyds.coldfront.ui
 
 import android.os.SystemClock
+import android.util.Log
+import java.io.ByteArrayOutputStream
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -30,6 +32,11 @@ class ReleaseSmokeTest {
 
         fun text(value: String): UiObject2 {
             val node = device.wait(Until.findObject(By.text(value).pkg(appPackage)), 10_000)
+            if (node == null) {
+                val hierarchy = ByteArrayOutputStream()
+                device.dumpWindowHierarchy(hierarchy)
+                hierarchy.toString("UTF-8").chunked(3000).forEach { Log.e("SmokeUiHierarchy", it) }
+            }
             assertNotNull("Expected visible app text: $value", node)
             return requireNotNull(node)
         }
