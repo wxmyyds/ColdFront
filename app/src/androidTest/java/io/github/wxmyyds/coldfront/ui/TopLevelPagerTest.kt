@@ -149,6 +149,40 @@ class TopLevelPagerTest {
     }
 
     @Test
+    fun openingDetailDuringATabAnimationFinishesTheTargetWithoutReplayingOnReturn() {
+        compose.setContent { TestPages() }
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { selectPage(3) }
+        compose.mainClock.advanceTimeBy(80)
+        compose.runOnIdle { active.value = false }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(3, pager.settledPage)
+            assertFalse(pager.isScrollInProgress)
+            active.value = true
+        }
+        compose.waitForIdle()
+        compose.runOnIdle {
+            assertEquals(3, pager.settledPage)
+            assertEquals(0f, pager.currentPageOffsetFraction, 0f)
+            assertFalse(pager.isScrollInProgress)
+        }
+    }
+
+    @Test
+    fun rapidTabSelectionsSettleOnTheLatestTarget() {
+        compose.setContent { TestPages() }
+        compose.runOnIdle {
+            selectPage(2)
+            selectPage(0)
+            selectPage(3)
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { assertEquals(3, pager.settledPage) }
+    }
+
+    @Test
     fun swipingUsesTheCorrectDirectionInRtl() {
         compose.setContent { TestPages(LayoutDirection.Rtl) }
         compose.onNodeWithTag("pager").performTouchInput { swipeRight() }
