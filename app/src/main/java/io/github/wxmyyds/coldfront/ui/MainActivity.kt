@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
@@ -45,9 +47,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -77,6 +79,7 @@ import io.github.wxmyyds.coldfront.ui.theme.ThemeSeed
 import io.github.wxmyyds.coldfront.ui.theme.colorSchemeFromSeed
 import io.github.wxmyyds.coldfront.ui.theme.pageLayerScheme
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -237,8 +240,7 @@ private fun MainPage(
     vm: CoolerViewModel,
     settings: AppSettings,
     isActive: Boolean,
-    selectedPage: Int,
-    onSelectPage: (Int) -> Unit,
+    pagerState: PagerState,
     onOpenScan: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
@@ -254,8 +256,7 @@ private fun MainPage(
             vm = vm,
             settings = settings,
             isActive = isActive,
-            selectedPage = selectedPage,
-            onSelectPage = onSelectPage,
+            pagerState = pagerState,
             onOpenScan = onOpenScan,
             onOpenAbout = onOpenAbout,
         )
@@ -284,11 +285,11 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
     val current = nav.backStack.lastOrNull()
 
     // 连接成功后离开扫描页，避免连接完成后仍停留在列表。
-    val liveState by vm.liveState.collectAsStateWithLifecycle()
+    val connectionKey by remember(vm) { vm.liveState.connectionNavigationKeys() }
+        .collectAsStateWithLifecycle(initialValue = connectionNavigationKey(vm.liveState.value))
     val predictiveBack = settings.predictiveBack
     // 即使生命周期跳过重连中间态，也要把会话纳入判断。
     // 不按路由判断，否则已连接用户无法再次打开扫描页。
-    val connectionKey = connectionNavigationKey(liveState)
     // 与恢复后的观察值比较；同一会话保持扫描页，新连接才返回主页。
     var lastConnectionKey by rememberSaveable(stateSaver = ConnectionNavigationKeySaver) {
         mutableStateOf(connectionKey)
@@ -352,14 +353,18 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
     }
     // 四个 tab 是 Main 内的页面，不是 NavDisplay 的 destination。
     val tabRoutes = remember(items) { items.map { it.route } }
-    // selectedPage 独立保存，打开详情页后仍保留当前 tab。
-    val selectedPage = rememberSaveable { mutableIntStateOf(0) }
+    // PagerState saves the tab and page position, including across detail navigation and recreation.
+    val pagerState = rememberPagerState(pageCount = { items.size })
+    val pageScope = rememberCoroutineScope()
 
-    // 切换 tab 留在 Main 内；底部栏或 Rail 自己处理动画。
     val navigateToTab: (String) -> Unit = { route ->
         tabRoutes.indexOf(route)
             .takeIf { it >= 0 }
-            ?.let { selectedPage.intValue = it }
+            ?.let { target ->
+                pageScope.launch {
+                    pagerState.animateScrollToPage(target, animationSpec = TopLevelPageAnimation)
+                }
+            }
     }
 
     // 使用现有布局 API，并让同一个 NavDisplay 在窗口调整时保持在原位置。
@@ -378,7 +383,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                         ),
                     ) {
                         items.forEach { item ->
-                            val itemSelected = tabRoutes.getOrNull(selectedPage.intValue) == item.route
+                            val itemSelected = tabRoutes.getOrNull(pagerState.targetPage) == item.route
                             NavigationBarItem(
                                 selected = itemSelected,
                                 onClick = { navigateToTab(item.route) },
@@ -403,7 +408,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         items.forEach { item ->
-                            val itemSelected = tabRoutes.getOrNull(selectedPage.intValue) == item.route
+                            val itemSelected = tabRoutes.getOrNull(pagerState.targetPage) == item.route
                             NavigationRailItem(
                                 selected = itemSelected,
                                 onClick = { navigateToTab(item.route) },
@@ -436,8 +441,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                                         vm = vm,
                                         settings = settings,
                                         isActive = topLevelIsCurrent,
-                                        selectedPage = selectedPage.intValue,
-                                        onSelectPage = { selectedPage.intValue = it },
+                                        pagerState = pagerState,
                                         onOpenScan = { open(AppRoute.Scan) },
                                         onOpenAbout = { open(AppRoute.About) },
                                     )
@@ -451,8 +455,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                                         vm = vm,
                                         settings = settings,
                                         isActive = topLevelIsCurrent,
-                                        selectedPage = selectedPage.intValue,
-                                        onSelectPage = { selectedPage.intValue = it },
+                                        pagerState = pagerState,
                                         onOpenScan = { open(AppRoute.Scan) },
                                         onOpenAbout = { open(AppRoute.About) },
                                     )

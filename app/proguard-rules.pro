@@ -1,9 +1,8 @@
-# Keep Kotlin metadata
--keep class kotlin.Metadata { *; }
+# Enum constant names are persisted in profile JSON and rememberSaveable state.
+# Keep that contract while allowing the enum classes and their methods to be optimized.
+-keepclassmembers enum io.github.wxmyyds.coldfront.domain.CoolerDeviceType { public static ** *; }
+-keepclassmembers enum io.github.wxmyyds.coldfront.domain.FanMode { public static ** *; }
+-keepclassmembers enum io.github.wxmyyds.coldfront.domain.LightEffect { public static ** *; }
+-keepclassmembers enum io.github.wxmyyds.coldfront.domain.ConnectionState { public static ** *; }
 
-# Keep Compose runtime
--dontwarn androidx.compose.**
-
-# Keep BLE device types enum for reflection-free serialization
--keep class io.github.wxmyyds.coldfront.domain.CoolerDeviceType { *; }
--keep class io.github.wxmyyds.coldfront.domain.LightEffect { *; }
+# AppRoute uses compiler-generated Kotlin serializers; library consumer rules apply automatically.
