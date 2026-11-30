@@ -301,16 +301,16 @@ class CoolerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setSmallIcon(R.drawable.materialsymbols_ic_ac_unit_rounded_filled)
             .setContentTitle(strings.appName)
             .setContentText("${value.text} · ${value.fanPercent}%")
             .setContentIntent(main)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, strings.close, actionIntent(ACTION_STOP))
-            .addAction(android.R.drawable.ic_menu_edit, strings.serviceSwitchManual, actionIntent(ACTION_SWITCH_TO_MANUAL))
+            .addAction(R.drawable.materialsymbols_ic_pause_rounded_filled, strings.close, actionIntent(ACTION_STOP))
+            .addAction(R.drawable.materialsymbols_ic_edit_rounded_filled, strings.serviceSwitchManual, actionIntent(ACTION_SWITCH_TO_MANUAL))
             .apply {
                 if (value.showReconnect) {
-                    addAction(android.R.drawable.ic_menu_rotate, strings.serviceReconnect, actionIntent(ACTION_RECONNECT))
+                    addAction(R.drawable.materialsymbols_ic_refresh_rounded_filled, strings.serviceReconnect, actionIntent(ACTION_RECONNECT))
                 }
             }
             .build()
