@@ -123,7 +123,7 @@ enum class ConnectionState(val labelZh: String, val labelEn: String) {
 }
 
 /** Stage retained with a failure, including setup after Android has already connected. */
-enum class ConnectionStage { CONNECTING, DISCOVERING, INITIALIZING, CONNECTED }
+enum class ConnectionStage { SCANNING, CONNECTING, DISCOVERING, INITIALIZING, CONNECTED }
 
 data class ConnectionFailure(val stage: ConnectionStage, val reason: String)
 
