@@ -5,7 +5,7 @@ import java.util.UUID
 /**
  * 红魔散热器 BLE 协议常量。
  *
- * 特征语义根据第三方 App(com.magcooler.cpucontrol)与官方 App 的逆向结果交叉验证，详见 docs/protocol-8pro.md：
+ * 特征语义根据第三方 App(com.magcooler.cpucontrol)与官方 App 的逆向结果交叉验证，详见 docs/protocol/protocol-8pro.md：
  * - 温度在 0x1014(单字节有符号；固件 8.4.7 为 [0x04, 温度] 包)，无偏移；
  * - 0x1011 是散热总开关(写 0x02 开 / 0x03 关)，不写它风扇不会转；
  * - 0x1012 风扇 raw 40–80(8 Pro/6 Pro+ 均为官方 9 档)，旧型号 40–200；

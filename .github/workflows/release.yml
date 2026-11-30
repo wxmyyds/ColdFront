@@ -45,6 +45,15 @@ jobs:
           ref: ${{ inputs.mode == 'stable' && 'main' || inputs.source_ref }}
           fetch-depth: 0
 
+      - name: Validate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f docs/CHANGELOG.md ]] || ! grep -q '[^[:space:]]' docs/CHANGELOG.md; then
+            echo "::error::docs/CHANGELOG.md 缺失或为空；发布前请覆盖写入本版本更新日志"
+            exit 1
+          fi
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
@@ -179,10 +188,6 @@ jobs:
             echo "首次正式版：沿用 $BASE_REF 上的版本号，无改动"
           fi
 
-          echo "prevStableTag=$LATEST_STABLE_TAG" >> "$GITHUB_OUTPUT"
-          echo "sourceSha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "sourceRef=$SOURCE_REF" >> "$GITHUB_OUTPUT"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "versionCode=$NEW_CODE" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "bumped=$BUMPED" >> "$GITHUB_OUTPUT"
@@ -240,13 +245,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
-          PREV_TAG: ${{ steps.resolve.outputs.prevStableTag }}
-          VERSION: ${{ steps.resolve.outputs.version }}
           VERSION_CODE: ${{ steps.resolve.outputs.versionCode }}
           TAG: ${{ steps.resolve.outputs.tag }}
           BUMPED: ${{ steps.resolve.outputs.bumped }}
-          SOURCE_REF: ${{ steps.resolve.outputs.sourceRef }}
-          SOURCE_SHA: ${{ steps.resolve.outputs.sourceSha }}
         run: |
           set -euo pipefail
 
@@ -265,57 +266,15 @@ jobs:
           git push origin "refs/tags/$TAG"
           echo "已推送 tag $TAG"
 
-          if [[ "$MODE" == "stable" ]]; then
-            # Reuse the previous stable tag that Resolve picked by version order.
-            # Do not use git describe here: the version commit is reachable only from its tag,
-            # not from main, so describe never finds it and falls back to v1.0.0, repeating old entries.
-            PREV="$PREV_TAG"
-            RANGE="${PREV:+$PREV..}HEAD"
-            echo "变更范围：$RANGE（上一个正式版：${PREV:-无}）"
-            LOG=$(git log "$RANGE" --no-merges --pretty=format:'%s' 2>/dev/null \
-              | grep -vE '^(Merge (pull request|branch)|chore\((release|prerelease)\): v)' || true)
-
-            {
-              echo "# $APP_NAME $TAG"
-              echo
-              echo "## ✨ 新功能"
-              echo "$LOG" | grep -E '^(feat|feature)(\(|:)' | sed 's/^/ - /' || true
-              echo
-              echo "## 🐛 修复"
-              echo "$LOG" | grep -E '^fix(\(|:)' | sed 's/^/ - /' || true
-              echo
-              echo "## ⚙️ 改进与优化"
-              echo "$LOG" | grep -E '^(refactor|perf)(\(|:)' | sed 's/^/ - /' || true
-              echo
-              echo "## 📦 其他"
-              echo "$LOG" | grep -vE '^(feat|feature|fix|refactor|perf)(\(|:)' | sed 's/^/ - /' || true
-              echo
-              echo "基于 \`main\` 最新代码构建，versionCode $VERSION_CODE。"
-            } > /tmp/release-notes.md
-
-            echo "===== 发布说明预览 ====="
-            cat /tmp/release-notes.md
-
-            gh release create "$TAG" \
-              --title "$APP_NAME $TAG" \
-              --notes-file /tmp/release-notes.md \
-              "$APP_NAME.apk"
-          else
-            {
-              echo "# $APP_NAME $TAG（预发布）"
-              echo
-              echo "- 来源：\`$SOURCE_REF\`（SHA \`$SOURCE_SHA\`）"
-              echo "- versionCode：$VERSION_CODE"
-              echo "- 此版本用于验证分支上的新功能，实机验证状态请参看对应协议文档。"
-              echo "- 构建记录：https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-            } > /tmp/prerelease-notes.md
-
-            echo "===== 发布说明预览 ====="
-            cat /tmp/prerelease-notes.md
-
-            gh release create "$TAG" \
-              --title "$APP_NAME $TAG（预发布）" \
-              --prerelease \
-              --notes-file /tmp/prerelease-notes.md \
-              "$APP_NAME.apk"
+          # Both release modes publish the selected source's changelog verbatim.
+          RELEASE_TITLE="$APP_NAME $TAG"
+          RELEASE_ARGS=()
+          if [[ "$MODE" == "prerelease" ]]; then
+            RELEASE_TITLE="$RELEASE_TITLE（预发布）"
+            RELEASE_ARGS+=(--prerelease)
           fi
+          gh release create "$TAG" \
+            --title "$RELEASE_TITLE" \
+            "${RELEASE_ARGS[@]}" \
+            --notes-file docs/CHANGELOG.md \
+            "$APP_NAME.apk"

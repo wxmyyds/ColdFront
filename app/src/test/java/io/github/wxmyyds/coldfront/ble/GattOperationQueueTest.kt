@@ -17,6 +17,38 @@ class GattOperationQueueTest {
     private val success = GattOperationQueue.Result(true)
 
     @Test
+    fun `diagnostics retain original callback status and elapsed time`() = runTest {
+        val owner = Any()
+        val target = Any()
+        val diagnostics = mutableListOf<String>()
+        val queue = GattOperationQueue(
+            onTimeout = { error("Unexpected timeout") },
+            onDiagnostic = { actualOwner, actualTarget, kind, message ->
+                assertTrue(actualOwner === owner)
+                assertTrue(actualTarget === target)
+                assertEquals(GattOperationQueue.Kind.DESCRIPTOR, kind)
+                diagnostics += message
+            },
+            nowMs = { testScheduler.currentTime },
+        )
+        val operation = async {
+            queue.execute(owner, target, GattOperationQueue.Kind.DESCRIPTOR, 1000, { true }) { true }
+        }
+        runCurrent()
+        advanceTimeBy(400)
+        queue.complete(owner, target, GattOperationQueue.Kind.DESCRIPTOR,
+            GattOperationQueue.Result(false, status = 133))
+        runCurrent()
+        advanceTimeBy(120)
+        runCurrent()
+        queue.complete(owner, target, GattOperationQueue.Kind.DESCRIPTOR,
+            GattOperationQueue.Result(true, status = 0))
+        assertEquals(0, operation.await().status)
+        assertTrue(diagnostics.any { "elapsedMs=400" in it && "status=133" in it })
+        assertTrue(diagnostics.any { "attempt=2" in it && "accepted=true" in it })
+    }
+
+    @Test
     fun `callback must match owner target identity and operation kind`() = runTest {
         val owner = Any()
         // Equal targets must not count as the same characteristic/descriptor instance.

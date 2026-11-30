@@ -1,41 +1,25 @@
 # ColdFront
 
-红魔散热器（RedMagic Cooler）BLE 控制器，使用 Kotlin 与 Jetpack Compose 编写。项目是 [Hitomatito/RedmagicCooler](https://github.com/Hitomatito/RedmagicCooler) 的重写版本，不是 Nubia/RedMagic/ZTE 官方应用。协议来自官方 App 静态分析和已标注的第三方实测资料。
+ColdFront 是红魔散热器的 Android 蓝牙控制应用，可查看设备状态并调整风扇、温控和灯效。它是社区项目，非 Nubia、RedMagic 或 ZTE 官方应用。
 
-## 功能
+## 支持设备
 
-- 手动调速、自动温控、超频模式和 RGB 灯效。应用只显示设备实际支持的控件。
-- 查看温度、转速和信号强度。遥测失效时会提示数据可能已过期，并提供重连入口。
-- 保存多台设备并指定默认连接设备。快捷设置磁贴可维持前台连接服务。
-- 中文/英文界面，支持浅色、深色和主题色设置。
-
-## 设备支持
-
-| 型号 | 支持情况 |
+| 设备 | 支持情况 |
 |---|---|
-| 红魔散热器 1–6 代 | 按广播名及厂商数据兼容旧协议 |
-| RM Magcooler 6 Pro | 独立协议实现；仅静态分析验证，未完成实机验证 |
-| RM Magcooler 6 Pro+ | 6 Pro 家族协议 + 官方 9 档风扇；仅静态分析验证，未完成实机验证；协议见 [6 Pro+ 文档](docs/protocol-6pro-plus.md) |
-| RM Magcooler 8 Pro | 当前实现的所有功能均已完成实机验证；协议见 [8 Pro 文档](docs/protocol-8pro.md) |
+| 红魔散热器 1–6 代 | 暂未支持 |
+| RM Magcooler 6 Pro | 支持 |
+| RM Magcooler 6 Pro+ | 支持 |
+| RM Magcooler 8 Pro | 已完成实机验证 |
 
-6 Pro 的识别条件是 MSD `(0x05,0x05)/(0x05,0x06)`、广播服务 UUID `4a41` 和名称。6 Pro+ 与 6/6 Pro 使用同一组 MSD，名称（`REDMAGIC Cooler 6 pro+`）是区分依据。它与 6 Pro 属于同一协议家族，风扇使用官方 9 档（40–80 raw 中取 9 个档位格点）。详见 [6 Pro 文档](docs/protocol-6pro.md) 与 [6 Pro+ 文档](docs/protocol-6pro-plus.md)。
+## 安装与连接
 
-全系列使用统一命名。展示名为 `RM Magcooler {代数}[ 变体]`，例如 `RM Magcooler 6`、`RM Magcooler 6 Pro`、`RM Magcooler 8 Pro`；别名为 `Cryo Cooler {代数}[ 变体]`，这是历史展示名，例如 `Cryo Cooler 6`、`Cryo Cooler 6 Pro`。
+1. 从 [Releases](https://github.com/wxmyyds/ColdFront/releases) 下载并安装 APK。
+2. 开启手机蓝牙，打开 ColdFront 并允许蓝牙权限。
+3. 在“设备”页选择“添加设备”，找到散热器后点击连接。
+4. 如使用 Android 11 或更早版本，请同时授予定位权限并开启定位服务。
 
-## 构建
-
-需要 JDK 21。使用仓库 Gradle Wrapper：
-
-```bash
-./gradlew assembleDebug
-```
-
-GitHub Actions 会在 Pull Request 上运行单元测试和 Android Lint，并构建 Debug/Release APK。协议文档注明 8 Pro 的实机验证情况，以及 6 Pro 和 6 Pro+ 仍待确认的内容。
-
-## 已知问题
-
-部分 `compose-icons` 图标存在路径坐标错误。已确认的问题图标改用 Google 官方矢量资源；新增图标时应先检查路径是否位于 viewport 内。
+连接后可在首页查看温度、转速和连接状态；可用控制项会按设备支持情况显示。你也可以保存多台设备、设置默认连接设备，或使用快捷设置磁贴保持连接。
 
 ## 许可
 
-基于 MIT 许可的 [Hitomatito/RedmagicCooler](https://github.com/Hitomatito/RedmagicCooler) 重写。
+ColdFront 基于 MIT 许可的 [Hitomatito/RedmagicCooler](https://github.com/Hitomatito/RedmagicCooler) 重写。图标资源来源见 [第三方声明](docs/THIRD_PARTY_NOTICES.md)。

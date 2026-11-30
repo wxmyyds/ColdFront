@@ -2,8 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [ main ]
-  pull_request:
+    branches: [ '**' ]
   workflow_dispatch:
 
 concurrency:
@@ -59,7 +58,7 @@ jobs:
           name: ColdFront-debug
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      # This build has no signing Secrets for pull requests and forks, so the APK is unsigned.
+      # This workflow does not configure signing Secrets, so the release APK is unsigned.
       # Upload any APK filename in the release output directory.
       - name: Upload release APK (unsigned)
         uses: actions/upload-artifact@v7

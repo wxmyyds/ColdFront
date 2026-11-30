@@ -3,7 +3,7 @@ package io.github.wxmyyds.coldfront.domain
 /**
  * 红魔/努比亚散热器支持的设备类型。
  *
- * 识别方式根据官方 App 逆向结果确定，见 docs/protocol-6pro.md 与 docs/protocol-8pro.md：
+ * 识别方式根据官方 App 逆向结果确定，见 docs/protocol/protocol-6pro.md 与 docs/protocol/protocol-8pro.md：
  * - 3 代起：广播厂商数据 MSD(company id 0x08CA)前两字节 [mainType, subType]；
  * - 兜底：蓝牙广播名匹配 [matchesBleName]。
  *

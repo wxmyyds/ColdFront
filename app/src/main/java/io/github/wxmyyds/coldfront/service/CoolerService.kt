@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.ble.BleManagerHolder
 import io.github.wxmyyds.coldfront.ble.BlePermissionManager
 import io.github.wxmyyds.coldfront.ble.CoolerBleManager
@@ -140,6 +141,7 @@ class CoolerService : Service() {
     }
 
     private suspend fun handleCommand(intent: Intent?) {
+        val requestVersion = ble.connectionRequests.version
         when (intent?.action) {
             ACTION_START_AUTO -> {
                 val id = intent.getStringExtra(EXTRA_PROFILE_ID) ?: run { stopSelfSafely(); return }
@@ -150,7 +152,7 @@ class CoolerService : Service() {
                     stopSelfSafely()
                     return
                 }
-                activate(profile)
+                activate(profile, requestVersion)
             }
             ACTION_STOP, ACTION_SWITCH_TO_MANUAL -> {
                 val controlTarget = if (intent.hasExtra(EXTRA_CONTROL_SESSION)) {
@@ -187,7 +189,7 @@ class CoolerService : Service() {
             ACTION_RECONNECT, null -> {
                 // START_STICKY may deliver a null Intent. Recover only an explicitly saved target.
                 val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                activate(profile)
+                activate(profile, requestVersion)
             }
             ACTION_VALIDATE_TARGET -> {
                 // A flow emission can be stale by the time this command runs; read storage again.
@@ -197,7 +199,14 @@ class CoolerService : Service() {
         }
     }
 
-    private fun activate(profile: CoolerProfile) {
+    private fun activate(profile: CoolerProfile, requestVersion: Long) {
+        // A user may connect or disconnect while service storage is suspended. Keep that newer
+        // intent even if its session has already failed by the time the profile read completes.
+        if (!ble.connectionRequests.isCurrent(requestVersion)) {
+            Log.d(TAG, "Ignoring service activation superseded during profile access")
+            if (target == null) stopSelfSafely()
+            return
+        }
         // Clear stale UI link-loss state so it cannot resume a second session after the service connects.
         ble.clearLinkLoss()
         stopping = false
@@ -293,16 +302,16 @@ class CoolerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_compass)
+            .setSmallIcon(R.drawable.materialsymbols_ic_ac_unit_rounded_filled)
             .setContentTitle(strings.appName)
             .setContentText("${value.text} · ${value.fanPercent}%")
             .setContentIntent(main)
             .setOngoing(true)
-            .addAction(android.R.drawable.ic_media_pause, strings.close, actionIntent(ACTION_STOP))
-            .addAction(android.R.drawable.ic_menu_edit, strings.serviceSwitchManual, actionIntent(ACTION_SWITCH_TO_MANUAL))
+            .addAction(R.drawable.materialsymbols_ic_pause_rounded_filled, strings.close, actionIntent(ACTION_STOP))
+            .addAction(R.drawable.materialsymbols_ic_edit_rounded_filled, strings.serviceSwitchManual, actionIntent(ACTION_SWITCH_TO_MANUAL))
             .apply {
                 if (value.showReconnect) {
-                    addAction(android.R.drawable.ic_menu_rotate, strings.serviceReconnect, actionIntent(ACTION_RECONNECT))
+                    addAction(R.drawable.materialsymbols_ic_refresh_rounded_filled, strings.serviceReconnect, actionIntent(ACTION_RECONNECT))
                 }
             }
             .build()
