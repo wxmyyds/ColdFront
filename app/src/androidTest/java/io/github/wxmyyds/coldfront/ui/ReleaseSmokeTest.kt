@@ -1,5 +1,6 @@
 package io.github.wxmyyds.coldfront.ui
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -7,6 +8,7 @@ import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -32,6 +34,17 @@ class ReleaseSmokeTest {
             return requireNotNull(node)
         }
 
+        fun waitForRotation(widthBefore: Int, heightBefore: Int) {
+            repeat(50) {
+                if (device.displayWidth != widthBefore || device.displayHeight != heightBefore) return
+                SystemClock.sleep(100)
+            }
+            assertTrue(
+                "Expected display rotation to recreate the activity",
+                device.displayWidth != widthBefore || device.displayHeight != heightBefore,
+            )
+        }
+
         text("Cooler Control")
         text("RGB").click()
         text("RGB Lighting")
@@ -41,12 +54,21 @@ class ReleaseSmokeTest {
         text("My devices")
         text("Add device").click()
         text("Scan for cooler")
+        val portraitWidth = device.displayWidth
+        val portraitHeight = device.displayHeight
         try {
-            // Rotation recreates MainActivity and exercises the real serialized navigation stack.
+            // Force a real configuration change and wait for the display dimensions to change before
+            // checking the restored NavDisplay. The same text alone could still belong to the old view.
+            device.unfreezeRotation()
+            device.setOrientationNatural()
+            device.waitForIdle()
             device.setOrientationLeft()
+            waitForRotation(portraitWidth, portraitHeight)
+            device.waitForIdle()
             text("Scan for cooler")
         } finally {
             device.setOrientationNatural()
+            device.waitForIdle()
             device.unfreezeRotation()
         }
         text("Scan for cooler")

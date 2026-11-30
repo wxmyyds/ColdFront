@@ -13,6 +13,14 @@ apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksi
   --out "$RUNNER_TEMP/ColdFront-release-smoke.apk" \
   app/build/outputs/apk/release/app-release-unsigned.apk
 adb install -r -g "$RUNNER_TEMP/ColdFront-release-smoke.apk"
+# connectedDebugAndroidTest may uninstall the test APK after completing its suite. Reinstall it explicitly
+# before running the same instrumentation class against the optimized release app.
+test_apk=$(find app/build/outputs/apk/androidTest -name '*androidTest*.apk' -type f | head -1)
+test -n "$test_apk"
+adb install -r -g "$test_apk"
+adb shell am force-stop io.github.wxmyyds.coldfront
+adb shell am force-stop io.github.wxmyyds.coldfront.test
+
 mkdir -p app/build/reports/release-smoke
 adb shell am instrument -w -r \
   -e class io.github.wxmyyds.coldfront.ui.ReleaseSmokeTest \
