@@ -4,7 +4,7 @@
 
 所有构建、测试和发布均通过 GitHub Actions 执行。
 
-- `Build` 在任意分支推送或手动触发时运行单元测试、Android Lint、模拟器页面回归测试，并生成 Debug 和 Release APK；Pull Request 事件不触发构建。模拟器还会安装启用 R8 和资源压缩的 Release 副本，验证启动、Tab 切换、详情页及旋转恢复。该测试副本只使用 CI 临时调试密钥，上传的 Release APK 仍未签名。
+- `Build` 在任意分支推送或手动触发时运行单元测试、Android Lint、模拟器页面回归测试，并生成 Debug 和 Release APK；Pull Request 事件不触发构建。模拟器还会安装启用 R8 和资源压缩的 Release 副本，验证启动、Tab 切换、详情页及旋转恢复。分页回归由 `app` 模块的进程内 Compose 测试执行；Release 导航用例由独立的 `ui-smoke` 模块在应用进程外执行，测试运行时不依赖应用中被 R8 优化的类。该测试副本只使用 CI 临时调试密钥，上传的 Release APK 仍未签名。
 - `Release` 通过 `workflow_dispatch` 手动触发。正式版从 `main` 发布，预发布版可选择分支或完整 commit SHA。版本号格式为正式版 `X.Y.Z`、预发布版 `X.Y.Z-rc.N`；发布需要配置 APK 签名 Secrets。
 
 ## 发布更新日志

@@ -1,5 +1,6 @@
 package io.github.wxmyyds.coldfront.ui
 
+import android.content.pm.ApplicationInfo
 import android.os.SystemClock
 import android.util.Log
 import java.io.ByteArrayOutputStream
@@ -9,18 +10,23 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Black-box test: also runs against the optimized Release APK without referencing application code. */
+/** Independent black-box runner for the exact optimized Release APK produced by Build. */
 @RunWith(AndroidJUnit4::class)
 class ReleaseSmokeTest {
     @Test
     fun tabsAndDetailNavigationSurviveActivityRecreation() {
-        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        assertEquals(instrumentation.context.packageName, instrumentation.targetContext.packageName)
+        val device = UiDevice.getInstance(instrumentation)
         val appPackage = "io.github.wxmyyds.coldfront"
+        val appInfo = instrumentation.context.packageManager.getApplicationInfo(appPackage, 0)
+        assertEquals("Smoke target must be a non-debuggable Release", 0, appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE)
         listOf(
             "BLUETOOTH_SCAN", "BLUETOOTH_CONNECT", "ACCESS_COARSE_LOCATION",
             "ACCESS_FINE_LOCATION", "POST_NOTIFICATIONS",
