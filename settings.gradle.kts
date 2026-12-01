@@ -21,4 +21,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "ColdFront"
-include(":app")
+include(":app", ":ui-smoke")

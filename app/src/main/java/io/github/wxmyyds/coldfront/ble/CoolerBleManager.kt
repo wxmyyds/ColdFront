@@ -1103,11 +1103,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     }
 
     private fun writeFanRaw(raw: Int) {
+        val state = _state.value
+        val type = state.deviceType ?: return
+        val effectiveRaw = fanWriteTarget(state, raw) ?: return
         val command = command(Control.FAN, CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID) ?: return
-        val type = _state.value.deviceType ?: return
-        val clampedRaw = raw.coerceIn(type.rawMin, type.rawMax)
-        val limitedRaw = _state.value.fanRawLimit?.let { minOf(clampedRaw, it) } ?: clampedRaw
-        val effectiveRaw = CoolerBleConstants.snapToGearRaw(limitedRaw, type)
         val percent = CoolerBleConstants.rawToPercentage(effectiveRaw, type)
         _state.update { it.copy(pendingFanPercent = percent, pendingFanRaw = effectiveRaw) }
         scope.launch {

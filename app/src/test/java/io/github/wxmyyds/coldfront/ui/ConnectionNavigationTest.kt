@@ -5,6 +5,9 @@ import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -71,6 +74,30 @@ class ConnectionNavigationTest {
         assertFalse(shouldLeaveScanOnConnection(ready, discovering, isScanDestination = true))
         assertTrue(shouldLeaveScanOnConnection(discovering, ready, isScanDestination = true))
         assertEquals(ready, connectionNavigationKey(connected.copy(temperatureC = 27f, fanPercent = 70)))
+    }
+
+    @Test
+    fun `navigation flow suppresses telemetry but retains disconnects and new sessions`() = runTest {
+        val reconnecting = connected.copy(connection = ConnectionState.CONNECTING, connectionSessionId = 2L)
+        val reconnected = reconnecting.copy(connection = ConnectionState.CONNECTED)
+        val observations = flowOf(
+            connected,
+            connected.copy(temperatureC = 28f),
+            connected.copy(fanPercent = 70, rssi = -60),
+            reconnecting,
+            reconnected,
+            reconnected.copy(rgbRevision = 1L),
+            reconnected.copy(connection = ConnectionState.DISCONNECTED),
+        ).connectionNavigationKeys().toList()
+        assertEquals(
+            listOf(
+                ConnectionNavigationKey(ConnectionState.CONNECTED, 1L),
+                ConnectionNavigationKey(ConnectionState.CONNECTING, 2L),
+                ConnectionNavigationKey(ConnectionState.CONNECTED, 2L),
+                ConnectionNavigationKey(ConnectionState.DISCONNECTED, 2L),
+            ),
+            observations,
+        )
     }
 
     @Test
