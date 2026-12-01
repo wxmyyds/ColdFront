@@ -59,7 +59,12 @@ class ReleaseSmokeTest {
         text("Dynamic color")
         text("Devices").click()
         text("My devices")
-        text("Add device").click()
+        val addDevice = device.wait(
+            Until.findObject(By.desc("Add device").pkg(appPackage)),
+            10_000,
+        )
+        assertNotNull("Expected accessible Add device action", addDevice)
+        requireNotNull(addDevice).click()
         text("Scan for cooler")
         val portraitWidth = device.displayWidth
         val portraitHeight = device.displayHeight

@@ -80,7 +80,12 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 text = { Text(strings.devicesAdd) },
-                icon = { Icon(painterResource(R.drawable.materialsymbols_ic_add_rounded_filled), contentDescription = null) },
+                icon = {
+                    Icon(
+                        painterResource(R.drawable.materialsymbols_ic_add_rounded_filled),
+                        contentDescription = strings.devicesAdd,
+                    )
+                },
                 onClick = onAddDevice,
             )
         },
