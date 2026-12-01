@@ -13,8 +13,6 @@ jobs:
   build:
     name: Test, lint and assemble APKs
     runs-on: ubuntu-latest
-    env:
-      ANDROID_USER_HOME: ${{ runner.temp }}/coldfront-android
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -27,8 +25,10 @@ jobs:
 
       - name: Create shared CI debug signing key
         run: |
-          mkdir -p "$ANDROID_USER_HOME"
-          keytool -genkeypair -keystore "$ANDROID_USER_HOME/debug.keystore" \
+          ci_android_user_dir="$RUNNER_TEMP/coldfront-android"
+          echo "ANDROID_USER_HOME=$ci_android_user_dir" >> "$GITHUB_ENV"
+          mkdir -p "$ci_android_user_dir"
+          keytool -genkeypair -keystore "$ci_android_user_dir/debug.keystore" \
             -storepass android -keypass android -alias androiddebugkey \
             -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
 
