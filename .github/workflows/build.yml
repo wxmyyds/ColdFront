@@ -13,6 +13,8 @@ jobs:
   build:
     name: Test, lint and assemble APKs
     runs-on: ubuntu-latest
+    env:
+      ANDROID_USER_HOME: ${{ runner.temp }}/coldfront-android
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -22,6 +24,13 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      - name: Create shared CI debug signing key
+        run: |
+          mkdir -p "$ANDROID_USER_HOME"
+          keytool -genkeypair -keystore "$ANDROID_USER_HOME/debug.keystore" \
+            -storepass android -keypass android -alias androiddebugkey \
+            -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
 
       - name: Set up Gradle (with dependency cache)
         uses: gradle/actions/setup-gradle@v6

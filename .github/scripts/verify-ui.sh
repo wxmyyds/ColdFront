@@ -8,7 +8,7 @@ set -euo pipefail
 # this smoke-test copy; the uploaded unsigned APK and production signing configuration are untouched.
 apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)
 "$apksigner" sign \
-  --ks "$HOME/.android/debug.keystore" \
+  --ks "$ANDROID_USER_HOME/debug.keystore" \
   --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android \
   --out "$RUNNER_TEMP/ColdFront-release-smoke.apk" \
   app/build/outputs/apk/release/app-release-unsigned.apk
