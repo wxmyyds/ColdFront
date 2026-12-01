@@ -2,6 +2,9 @@
 # Invoked only by GitHub Actions, inside the emulator-runner step.
 set -euo pipefail
 
+mkdir -p app/build/reports/release-smoke
+trap 'adb logcat -d -v threadtime > app/build/reports/release-smoke/logcat.txt' EXIT
+
 ./gradlew connectedDebugAndroidTest --stacktrace
 
 # Exercise the exact optimized APK from assembleRelease. The CI debug key is only used to install
@@ -21,7 +24,7 @@ adb install -r -t -g "$test_apk"
 adb shell am force-stop io.github.wxmyyds.coldfront
 adb shell am force-stop io.github.wxmyyds.coldfront.test
 
-mkdir -p app/build/reports/release-smoke
+adb logcat -c
 adb shell am instrument -w -r \
   -e class io.github.wxmyyds.coldfront.ui.ReleaseSmokeTest \
   io.github.wxmyyds.coldfront.test/androidx.test.runner.AndroidJUnitRunner \
