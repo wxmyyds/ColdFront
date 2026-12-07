@@ -14,6 +14,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +34,8 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +49,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -77,6 +81,7 @@ import io.github.wxmyyds.coldfront.ui.theme.ThemeSeed
 import io.github.wxmyyds.coldfront.ui.theme.colorSchemeFromSeed
 import io.github.wxmyyds.coldfront.ui.theme.pageLayerScheme
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -237,8 +242,7 @@ private fun MainPage(
     vm: CoolerViewModel,
     settings: AppSettings,
     isActive: Boolean,
-    selectedPage: Int,
-    onSelectPage: (Int) -> Unit,
+    pagerState: PagerState,
     onOpenScan: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
@@ -254,25 +258,15 @@ private fun MainPage(
             vm = vm,
             settings = settings,
             isActive = isActive,
-            selectedPage = selectedPage,
-            onSelectPage = onSelectPage,
+            pagerState = pagerState,
             onOpenScan = onOpenScan,
             onOpenAbout = onOpenAbout,
         )
     }
 }
 
-/** Identifies the primary tabs inside the pager; these are not NavHost routes. */
-private object TabRoutes {
-    const val HOME = "home"
-    const val DEVICES = "devices"
-    const val RGB = "rgb"
-    const val SETTINGS = "settings"
-}
-
 /** 底部导航/Rail 的 tab 项：图标按选中态 composable 绘制，支持选中/未选中两套图标。 */
 private data class TabItem(
-    val route: String,
     val icon: @Composable (selected: Boolean) -> Unit,
     val label: @Composable () -> String,
 )
@@ -303,14 +297,9 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
         lastConnectionKey = connectionKey
     }
 
-    val open = { route: AppRoute ->
-        if (nav.backStack.lastOrNull() != route) nav.push(route)
-    }
-
     val items: List<TabItem> = remember(strings) {
         listOf(
             TabItem(
-                TabRoutes.HOME,
                 {
                     Icon(
                         painterResource(if (it) R.drawable.materialsymbols_ic_home_rounded_filled else R.drawable.materialsymbols_ic_home_rounded),
@@ -319,7 +308,6 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                 },
             ) { strings.navHome },
             TabItem(
-                TabRoutes.DEVICES,
                 {
                     Icon(
                         painterResource(if (it) R.drawable.materialsymbols_ic_devices_other_rounded_filled else R.drawable.materialsymbols_ic_devices_other_rounded),
@@ -328,7 +316,6 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                 },
             ) { strings.navDevices },
             TabItem(
-                TabRoutes.RGB,
                 {
                     Icon(
                         painterResource(if (it) R.drawable.materialsymbols_ic_palette_rounded_filled else R.drawable.materialsymbols_ic_palette_rounded),
@@ -338,7 +325,6 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
             ) { strings.navRgb },
             // 设置 tab 使用选中态填充图标，未选中时使用轮廓图标。
             TabItem(
-                TabRoutes.SETTINGS,
                 {
                     Icon(
                         painterResource(if (it) R.drawable.materialsymbols_ic_settings_rounded_filled else R.drawable.materialsymbols_ic_settings_rounded),
@@ -348,16 +334,20 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
             ) { strings.navSettings },
         )
     }
-    // 四个 tab 是 Main 内的页面，不是 NavDisplay 的 destination。
-    val tabRoutes = remember(items) { items.map { it.route } }
-    // selectedPage 独立保存，打开详情页后仍保留当前 tab。
-    val selectedPage = rememberSaveable { mutableIntStateOf(0) }
-
-    // 切换 tab 留在 Main 内；底部栏或 Rail 自己处理动画。
-    val navigateToTab: (String) -> Unit = { route ->
-        tabRoutes.indexOf(route)
-            .takeIf { it >= 0 }
-            ?.let { selectedPage.intValue = it }
+    // Keep the saveable pager state above NavDisplay so it also survives visits to detail routes.
+    val pagerState = rememberPagerState { items.size }
+    val pageScope = rememberCoroutineScope()
+    val navigateToTab: (Int) -> Unit = { index ->
+        pageScope.launch {
+            pagerState.animateScrollToPage(index, animationSpec = tween(300, easing = FastOutSlowInEasing))
+        }
+    }
+    val open: (AppRoute) -> Unit = { route ->
+        if (nav.backStack.lastOrNull() != route) {
+            // Finish at the intended tab before the detail transition takes over.
+            if (pagerState.isScrollInProgress) pagerState.requestScrollToPage(pagerState.targetPage)
+            nav.push(route)
+        }
     }
 
     // 使用现有布局 API，并让同一个 NavDisplay 在窗口调整时保持在原位置。
@@ -375,11 +365,11 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                             WindowInsets(left = 0.dp, top = 0.dp, right = 0.dp, bottom = 12.dp),
                         ),
                     ) {
-                        items.forEach { item ->
-                            val itemSelected = tabRoutes.getOrNull(selectedPage.intValue) == item.route
+                        items.forEachIndexed { index, item ->
+                            val itemSelected = pagerState.targetPage == index
                             NavigationBarItem(
                                 selected = itemSelected,
-                                onClick = { navigateToTab(item.route) },
+                                onClick = { navigateToTab(index) },
                                 // Label 和可选择语义会一起播报一次目标名称。
                                 icon = { item.icon(itemSelected) },
                                 label = { Text(item.label()) },
@@ -400,11 +390,11 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                         // 与 NavigationRail 的默认内部间距保持一致。
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        items.forEach { item ->
-                            val itemSelected = tabRoutes.getOrNull(selectedPage.intValue) == item.route
+                        items.forEachIndexed { index, item ->
+                            val itemSelected = pagerState.targetPage == index
                             NavigationRailItem(
                                 selected = itemSelected,
-                                onClick = { navigateToTab(item.route) },
+                                onClick = { navigateToTab(index) },
                                 icon = { item.icon(itemSelected) },
                                 label = { Text(item.label()) },
                             )
@@ -434,8 +424,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                                         vm = vm,
                                         settings = settings,
                                         isActive = topLevelIsCurrent,
-                                        selectedPage = selectedPage.intValue,
-                                        onSelectPage = { selectedPage.intValue = it },
+                                        pagerState = pagerState,
                                         onOpenScan = { open(AppRoute.Scan) },
                                         onOpenAbout = { open(AppRoute.About) },
                                     )
@@ -449,8 +438,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                                         vm = vm,
                                         settings = settings,
                                         isActive = topLevelIsCurrent,
-                                        selectedPage = selectedPage.intValue,
-                                        onSelectPage = { selectedPage.intValue = it },
+                                        pagerState = pagerState,
                                         onOpenScan = { open(AppRoute.Scan) },
                                         onOpenAbout = { open(AppRoute.About) },
                                     )

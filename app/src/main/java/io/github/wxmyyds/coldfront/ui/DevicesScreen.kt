@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
@@ -72,7 +73,8 @@ fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () ->
     val profiles = snapshot?.profiles.orEmpty()
     val profilesLoaded = snapshot?.profilesLoaded == true
     val connection by vm.savedDeviceConnection.collectAsStateWithLifecycle()
-    var profileToDelete by remember { mutableStateOf<CoolerProfile?>(null) }
+    // The pager can dispose off-screen pages. Keep the pending dialog with the tab's saved state.
+    var profileIdToDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val motionScheme = MaterialTheme.motionScheme
     PageScaffold(
@@ -128,7 +130,7 @@ fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () ->
                             count = profiles.size,
                             phase = connection.phase.takeIf { profile.macAddress.equals(connection.address, ignoreCase = true) },
                             onConnect = { vm.connectProfile(profile) },
-                            onDelete = { profileToDelete = profile },
+                            onDelete = { profileIdToDelete = profile.id },
                         )
                     }
                 }
@@ -136,9 +138,9 @@ fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () ->
         }
     }
 
-    profileToDelete?.takeIf { isPageActive }?.let { profile ->
+    profileIdToDelete?.takeIf { isPageActive }?.let { id -> profiles.firstOrNull { it.id == id } }?.let { profile ->
         AlertDialog(
-            onDismissRequest = { profileToDelete = null },
+            onDismissRequest = { profileIdToDelete = null },
             title = { Text(strings.devicesDelete) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,12 +151,12 @@ fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () ->
             },
             confirmButton = {
                 TextButton(onClick = {
-                    profileToDelete = null
+                    profileIdToDelete = null
                     vm.deleteProfile(profile.id)
                 }) { Text(strings.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) { Text(strings.cancel) }
+                TextButton(onClick = { profileIdToDelete = null }) { Text(strings.cancel) }
             },
         )
     }
