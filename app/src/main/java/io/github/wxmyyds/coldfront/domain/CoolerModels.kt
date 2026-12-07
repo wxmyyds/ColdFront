@@ -174,7 +174,7 @@ data class CoolerLiveState(
     val capabilities: CoolerCapabilities = CoolerCapabilities(),
     /** Configuration values reported by this connection; never carried across sessions. */
     val confirmedConfiguration: Set<UUID> = emptySet(),
-    /** A timed-out lane made telemetry uncertain. A new connection resets this warning. */
+    /** The current connection has at least one GATT lane blocked by a callback timeout. */
     val telemetryDegraded: Boolean = false,
 ) {
     val isConnected: Boolean get() = connection == ConnectionState.CONNECTED

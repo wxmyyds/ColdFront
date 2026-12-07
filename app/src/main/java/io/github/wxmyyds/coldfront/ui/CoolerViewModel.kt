@@ -23,10 +23,8 @@ import io.github.wxmyyds.coldfront.service.ManualControlTarget
 import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
@@ -56,8 +54,6 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     val discoveredDevices = ble.discoveredDevices
     val rawDevices = ble.rawDevices
     val scanState = ble.scanState
-    private val _bluetoothEnabled = MutableStateFlow(ble.isBluetoothEnabled)
-    val bluetoothEnabled: StateFlow<Boolean> = _bluetoothEnabled.asStateFlow()
 
     // 短暂读取失败时保留上次有效值并重试，不用默认值覆盖已存数据，也不终止持续收集的 StateFlow。
     private fun <T> Flow<T>.uiState(initial: T): StateFlow<T> =
@@ -126,10 +122,7 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     fun setAppLanguage(language: String) = saveSetting { settingsRepo.setAppLanguage(language) }
     fun setDefaultDevice(profileId: String?) = saveSetting { profileRepo.setDefaultProfile(profileId) }
 
-    fun refreshBluetoothState() {
-        _bluetoothEnabled.value = ble.isBluetoothEnabled
-        ble.refreshScanConditions()
-    }
+    fun refreshBluetoothState() = ble.refreshScanConditions()
 
     fun startScan() = ble.startScan()
     fun stopScan() = ble.stopScan()

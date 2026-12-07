@@ -130,10 +130,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                 fail(it, "GATT callback timeout: ${it.lastOperation}")
             }
         },
-        onQuarantined = { owner ->
-            // Preserve the queue boundary and report the loss instead of showing stale telemetry.
+        onOwnerTimeoutChanged = { owner, hasTimedOut ->
             session?.takeIf { it.gatt === owner && ready(it) }?.let {
-                _state.update { state -> state.copy(telemetryDegraded = true) }
+                _state.update { state -> state.copy(telemetryDegraded = hasTimedOut) }
             }
         },
         onDiagnostic = { owner, target, kind, message ->
@@ -658,8 +657,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         _state.update {
             it.copy(
                 connection = ConnectionState.CONNECTED,
-                // A startup timeout occurred before onQuarantined could publish the warning.
-                telemetryDegraded = it.telemetryDegraded || s.gatt?.let(operations::hasTimedOut) == true,
+                // During initialization, the queue can gain or drain tombstones before readiness.
+                telemetryDegraded = s.gatt?.let(operations::hasTimedOut) == true,
             )
         }
         if (!ready(s)) return

@@ -58,6 +58,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.ble.BlePermissionManager
 import io.github.wxmyyds.coldfront.ble.BleScanDiagnostic
+import io.github.wxmyyds.coldfront.ble.canScan
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.CoolerDevice
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
@@ -74,7 +75,6 @@ import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
 @Composable
 fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     val strings = LocalStrings.current
-    val btEnabled by vm.bluetoothEnabled.collectAsStateWithLifecycle()
     val devices by vm.discoveredDevices.collectAsStateWithLifecycle()
     val rawDevices by vm.rawDevices.collectAsStateWithLifecycle()
     val scanState by vm.scanState.collectAsStateWithLifecycle()
@@ -82,51 +82,45 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     var diagMode by rememberSaveable { mutableStateOf(false) }
     var connectTarget by remember { mutableStateOf<BleScanDiagnostic?>(null) }
     var connectionRequest by remember(vm) { mutableStateOf<ScanConnectionRequest?>(null) }
-    var resumed by remember(vm) { mutableStateOf(false) }
+    var resumeSession by remember(vm) { mutableStateOf<Any?>(null) }
     var scanRequested by rememberSaveable { mutableStateOf(true) }
+    var scanRevision by remember(vm) { mutableStateOf(0L) }
+    val browseScan = remember(vm) { BrowseScanController(vm::startScan, vm::stopScan) }
     val listState = rememberLazyListState()
     val context = LocalContext.current
     val locationRequired = Build.VERSION.SDK_INT <= Build.VERSION_CODES.R
     val locationReady = !locationRequired || scanState.locationServiceEnabled
-    val scanReady = scanState.permissionGranted && btEnabled && scanState.bluetoothOn && locationReady
-    val connecting = state.connection == ConnectionState.CONNECTING ||
-        state.connection == ConnectionState.DISCOVERING
+    val scanReady = scanState.canScan(locationRequired)
+    val connecting = state.connection.inProgress
+    val resumed = resumeSession != null
     val canConnect = resumed && scanReady && !connecting
 
+    // 事件及 effect 读取当前状态，避免使用尚未重组的 UI 值。
+    fun canScanNow(): Boolean = resumeSession != null &&
+        vm.scanState.value.canScan(locationRequired) && !vm.liveState.value.connection.inProgress
+
     fun connect(request: ScanConnectionRequest) {
-        // 检查实时状态，避免第二次点击发生在 StateFlow 重组之前。
-        val current = vm.liveState.value.connection
-        val conditions = vm.scanState.value
-        if (!resumed || !conditions.permissionGranted || !vm.bluetoothEnabled.value ||
-            !conditions.bluetoothOn || (locationRequired && !conditions.locationServiceEnabled) ||
-            current == ConnectionState.CONNECTING || current == ConnectionState.DISCOVERING
-        ) return
+        if (!canScanNow()) return
         connectionRequest = request
         scanRequested = false
         connectTarget = null
-        vm.stopScan()
+        browseScan.reconcile(null)
         request.connect()
     }
 
     fun rescan() {
         vm.refreshBluetoothState()
-        val conditions = vm.scanState.value
-        val current = vm.liveState.value.connection
-        if (resumed && conditions.permissionGranted && vm.bluetoothEnabled.value &&
-            conditions.bluetoothOn && (!locationRequired || conditions.locationServiceEnabled) &&
-            current != ConnectionState.CONNECTING && current != ConnectionState.DISCOVERING
-        ) {
-            scanRequested = true
-            vm.stopScan()
-            vm.startScan()
-        }
+        if (!canScanNow()) return
+        // 手动刷新只提交新请求，由下方的 effect 启动扫描。
+        scanRevision++
+        scanRequested = true
     }
 
     LaunchedEffect(connectionRequest) {
         if (connectionRequest != null) listState.animateScrollToItem(0)
     }
 
-    // 授权后刷新条件，下面的 LaunchedEffect 会按新条件重启扫描。
+    // 授权结果只更新条件，由扫描 effect 处理。
     val permLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
     ) { vm.refreshBluetoothState() }
@@ -134,28 +128,15 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     // 设置或权限页面可能暂停当前组合，但不会移除它。
     LifecycleResumeEffect(vm) {
         vm.refreshBluetoothState()
-        resumed = true
+        // 即使暂停后在重组前就恢复，也会重新应用扫描请求。
+        resumeSession = Any()
         onPauseOrDispose {
-            resumed = false
-            vm.stopScan()
+            resumeSession = null
+            browseScan.reconcile(null)
         }
     }
-    LaunchedEffect(
-        vm, resumed, btEnabled, scanState.bluetoothOn, scanState.permissionGranted,
-        scanState.locationServiceEnabled, connecting, scanRequested,
-    ) {
-        // 刷新后重新读取条件，避免生命周期收集的 UI 值落后一帧。
-        val conditions = vm.scanState.value
-        val current = vm.liveState.value.connection
-        if (resumed && scanRequested && scanReady && conditions.permissionGranted &&
-            vm.bluetoothEnabled.value && conditions.bluetoothOn &&
-            (!locationRequired || conditions.locationServiceEnabled) &&
-            current != ConnectionState.CONNECTING && current != ConnectionState.DISCOVERING
-        ) {
-            vm.startScan()
-        } else {
-            vm.stopScan()
-        }
+    LaunchedEffect(browseScan, resumeSession, scanReady, connecting, scanRequested, scanRevision) {
+        browseScan.reconcile(scanRevision.takeIf { scanRequested && canScanNow() })
     }
 
     PageScaffold(
@@ -230,7 +211,7 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
             when {
                 // 权限恢复由状态卡处理。
                 !scanState.permissionGranted -> Unit
-                !btEnabled || !scanState.bluetoothOn -> item(key = "bluetoothOff") {
+                !scanState.bluetoothOn -> item(key = "bluetoothOff") {
                     BluetoothOffState(strings)
                 }
                 // Android 30 及更低版本扫描前必须开启定位。
@@ -298,6 +279,9 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
 
 private class ScanConnectionRequest(val name: String, val connect: () -> Unit)
 
+private val ConnectionState.inProgress: Boolean
+    get() = this == ConnectionState.CONNECTING || this == ConnectionState.DISCOVERING
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ConnectionStatusCard(
@@ -308,7 +292,7 @@ private fun ConnectionStatusCard(
     onRetry: () -> Unit,
     retryLabel: String = strings.retry,
 ) {
-    val connecting = connection == ConnectionState.CONNECTING || connection == ConnectionState.DISCOVERING
+    val connecting = connection.inProgress
     val failed = !connecting && connection != ConnectionState.CONNECTED
     Card(
         modifier = Modifier.fillMaxWidth(),
