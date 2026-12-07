@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -47,6 +48,10 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     val errors: Flow<Unit> = storageErrors.receiveAsFlow()
 
     val liveState = ble.state
+    internal val navigationKey = liveState.navigationKeys()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, connectionNavigationKey(liveState.value))
+    internal val savedDeviceConnection = liveState.map(::savedDeviceConnection)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, savedDeviceConnection(liveState.value))
     val rgbWriteState = ble.rgbWriteState
     val discoveredDevices = ble.discoveredDevices
     val rawDevices = ble.rawDevices

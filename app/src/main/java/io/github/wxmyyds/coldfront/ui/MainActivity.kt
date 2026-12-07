@@ -285,8 +285,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
 
     // 连接成功后离开扫描页，避免连接完成后仍停留在列表。
     // 即使生命周期跳过重连中间态，也要把会话纳入判断。
-    val connectionKeys = remember(vm) { vm.liveState.navigationKeys() }
-    val connectionKey by connectionKeys.collectAsStateWithLifecycle(connectionNavigationKey(vm.liveState.value))
+    val connectionKey by vm.navigationKey.collectAsStateWithLifecycle()
     val predictiveBack = settings.predictiveBack
     // 与恢复后的观察值比较；同一会话保持扫描页，新连接才返回主页。
     var lastConnectionKey by rememberSaveable(stateSaver = ConnectionNavigationKeySaver) {

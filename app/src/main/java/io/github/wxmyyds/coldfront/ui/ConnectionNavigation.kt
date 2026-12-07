@@ -17,6 +17,11 @@ internal fun connectionNavigationKey(state: CoolerLiveState): ConnectionNavigati
 internal fun Flow<CoolerLiveState>.navigationKeys(): Flow<ConnectionNavigationKey> =
     map(::connectionNavigationKey).distinctUntilChanged()
 
+internal data class SavedDeviceConnection(val phase: ConnectionState, val address: String?)
+
+internal fun savedDeviceConnection(state: CoolerLiveState): SavedDeviceConnection =
+    SavedDeviceConnection(state.connection, state.deviceAddress)
+
 internal val ConnectionNavigationKeySaver = listSaver<ConnectionNavigationKey, Any>(
     save = { listOf(it.connection.name, it.sessionId) },
     restore = { ConnectionNavigationKey(ConnectionState.valueOf(it[0] as String), it[1] as Long) },

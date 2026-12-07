@@ -60,12 +60,8 @@ import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 
 private enum class SavedDevicesContent { Loading, Empty, List }
-
-private data class SavedDeviceConnection(val phase: ConnectionState, val address: String?)
 
 /** 设备页：保存的设备使用分组形状，添加设备使用 Extended FAB。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
@@ -75,11 +71,7 @@ fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () ->
     val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
     val profiles = snapshot?.profiles.orEmpty()
     val profilesLoaded = snapshot?.profilesLoaded == true
-    val connections = remember(vm) {
-        vm.liveState.map { SavedDeviceConnection(it.connection, it.deviceAddress) }.distinctUntilChanged()
-    }
-    val initial = vm.liveState.value
-    val connection by connections.collectAsStateWithLifecycle(SavedDeviceConnection(initial.connection, initial.deviceAddress))
+    val connection by vm.savedDeviceConnection.collectAsStateWithLifecycle()
     var profileToDelete by remember { mutableStateOf<CoolerProfile?>(null) }
     val listState = rememberLazyListState()
     val motionScheme = MaterialTheme.motionScheme
