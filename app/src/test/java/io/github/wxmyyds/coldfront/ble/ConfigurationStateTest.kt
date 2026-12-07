@@ -69,6 +69,57 @@ class ConfigurationStateTest {
     }
 
     @Test
+    fun `6 Pro family commits the same controls from direct and combined reports`() {
+        for (type in listOf(CoolerDeviceType.JACKET_6_PRO, CoolerDeviceType.JACKET_6_PRO_PLUS)) {
+            val initial = connected.copy(deviceType = type)
+            val hall = CoolerBleConstants.COOLING_SWITCH_UUID
+            val fan = CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID
+            val light = CoolerBleConstants.LIGHT_CONTROL_UUID
+            val status = CoolerBleConstants.STATUS_UUID
+            val combinedHall = report(initial, status, 1, 1)
+            assertEquals(report(initial, hall, 1), combinedHall)
+            assertEquals(setOf(hall), combinedHall.confirmedConfiguration)
+            val combinedFan = report(combinedHall, status, 2, 0x50)
+            assertEquals(report(combinedHall, fan, 0x50), combinedFan)
+            assertEquals(setOf(hall, fan), combinedFan.confirmedConfiguration)
+            val combinedLight = report(combinedFan, status, 3, 4, 10, 20, 30)
+            assertEquals(report(combinedFan, light, 4, 10, 20, 30), combinedLight)
+            assertEquals(setOf(hall, fan, light), combinedLight.confirmedConfiguration)
+            assertEquals(1L, combinedLight.rgbRevision)
+            assertEquals(combinedLight.copy(rgbRevision = 2L), report(combinedLight, status, 3, 4, 10, 20, 30))
+        }
+    }
+
+    @Test
+    fun `malformed combined reports do not confirm controls or revise RGB`() {
+        val initial = connected.copy(deviceType = CoolerDeviceType.JACKET_6_PRO_PLUS)
+        val status = CoolerBleConstants.STATUS_UUID
+        assertEquals(initial, report(initial, status, 1))
+        assertEquals(initial, report(initial, status, 1, 0))
+        assertEquals(initial, report(initial, status, 2, 0x27))
+        assertEquals(initial, report(initial, status, 3))
+        assertEquals(initial, report(initial, status, 3, 4, 10, 20))
+        val light = CoolerBleConstants.LIGHT_CONTROL_UUID
+        val malformedDirect = report(initial, light, 4, 10, 20)
+        assertEquals(initial.copy(confirmedConfiguration = setOf(light)), malformedDirect)
+    }
+
+    @Test
+    fun `unknown RGB modes request the existing recovery without reporting a color`() {
+        val initial = connected.copy(deviceType = CoolerDeviceType.JACKET_6_PRO)
+        val light = CoolerBleConstants.LIGHT_CONTROL_UUID
+        val status = CoolerBleConstants.STATUS_UUID
+        val direct = CoolerTelemetryReducer.reduce(initial, light, byteArrayOf(5))
+        val combined = CoolerTelemetryReducer.reduce(initial, status, byteArrayOf(3, 5))
+        assertEquals(direct, combined)
+        assertTrue(combined?.unknownLightMode == true)
+        assertEquals(initial.copy(confirmedConfiguration = setOf(light)), report(initial, status, 3, 5))
+        val parsed = report(initial, status, 3, 4, 10, 20, 30)
+        assertEquals(parsed, report(parsed, status, 3, 5))
+        assertEquals(parsed, report(parsed, status, 3, 4))
+    }
+
+    @Test
     fun `discovery limit is replayed once on readiness and not on repeated reports`() {
         val discovering = connected.copy(connection = ConnectionState.DISCOVERING)
         val limited = report(discovering, CoolerBleConstants.STATUS_UUID, 7, 6)

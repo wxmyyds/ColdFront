@@ -48,12 +48,13 @@ internal fun TopLevelPager(
         isActive = isActive,
         onSelectPage = onSelectPage,
     ) { index ->
+        val isPageActive = isActive && selectedPage == index
         when (index) {
-            0 -> HomeScreen(vm, onAddDevice = onOpenScan)
-            1 -> DevicesScreen(vm, onAddDevice = onOpenScan)
+            0 -> HomeScreen(vm, isPageActive = isPageActive, onAddDevice = onOpenScan)
+            1 -> DevicesScreen(vm, isPageActive = isPageActive, onAddDevice = onOpenScan)
             2 -> RGBControlScreen(
                 vm,
-                isPageActive = isActive && selectedPage == index,
+                isPageActive = isPageActive,
                 onConnect = onOpenScan,
             )
             3 -> SettingsScreen(vm, settings, onAbout = onOpenAbout)

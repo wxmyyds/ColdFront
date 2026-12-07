@@ -14,21 +14,24 @@ internal val configurationUuids = listOf(
     CoolerBleConstants.PROTECTION_UUID,
 )
 
-/** Invalid switch or fan reports must not confirm a default OFF value. */
+/** Commit the logical control reported by the reducer, regardless of the transport UUID. */
 internal fun confirmedConfigurationState(
     previous: CoolerLiveState,
-    uuid: UUID,
+    transportUuid: UUID,
     update: CoolerTelemetryReducer.Update?,
 ): CoolerLiveState {
-    val next = if (uuid == CoolerBleConstants.LIGHT_CONTROL_UUID && update != null) {
-        update.state.copy(rgbRevision = previous.rgbRevision + 1)
-    } else update?.state ?: previous
-    // Light mode recovery may replace an unknown device mode, but it does not invent RGB data
-    // or confirm the other controls.
-    if (uuid !in configurationUuids || (update == null && uuid != CoolerBleConstants.LIGHT_CONTROL_UUID)) {
-        return next
+    if (update == null) {
+        // Even an undecodable direct light read keeps the existing manual recovery access.
+        return if (transportUuid == CoolerBleConstants.LIGHT_CONTROL_UUID) {
+            previous.copy(confirmedConfiguration = previous.confirmedConfiguration + transportUuid)
+        } else previous
     }
-    return next.copy(confirmedConfiguration = next.confirmedConfiguration + uuid)
+    val uuid = update.configurationUuid ?: return update.state
+    val parsedRgb = uuid == CoolerBleConstants.LIGHT_CONTROL_UUID && !update.unknownLightMode
+    return update.state.copy(
+        confirmedConfiguration = previous.confirmedConfiguration + uuid,
+        rgbRevision = previous.rgbRevision + if (parsedRgb) 1L else 0L,
+    )
 }
 
 private val powerLimitConfiguration = setOf(

@@ -4,12 +4,18 @@ import androidx.compose.runtime.saveable.listSaver
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** 扫描页已有连接时不视为新的连接成功，因此不会自动离开。 */
 internal data class ConnectionNavigationKey(val connection: ConnectionState, val sessionId: Long)
 
 internal fun connectionNavigationKey(state: CoolerLiveState): ConnectionNavigationKey =
     ConnectionNavigationKey(state.connection, state.connectionSessionId)
+
+internal fun Flow<CoolerLiveState>.navigationKeys(): Flow<ConnectionNavigationKey> =
+    map(::connectionNavigationKey).distinctUntilChanged()
 
 internal val ConnectionNavigationKeySaver = listSaver<ConnectionNavigationKey, Any>(
     save = { listOf(it.connection.name, it.sessionId) },

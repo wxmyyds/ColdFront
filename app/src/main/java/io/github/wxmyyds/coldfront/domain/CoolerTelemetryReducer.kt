@@ -2,31 +2,34 @@ package io.github.wxmyyds.coldfront.domain
 
 import java.util.UUID
 
-/** Null means no authoritative report: malformed packets must not suppress write fallbacks. */
+/** A null reduction means the payload carried neither a parsed value nor an unknown light mode. */
 internal object CoolerTelemetryReducer {
-    data class Update(val state: CoolerLiveState, val temperatureReported: Boolean = false)
+    data class Update(
+        val state: CoolerLiveState,
+        val temperatureReported: Boolean = false,
+        val configurationUuid: UUID? = null,
+        val unknownLightMode: Boolean = false,
+    )
 
     fun reduce(state: CoolerLiveState, uuid: UUID, value: ByteArray): Update? = when (uuid) {
         CoolerBleConstants.TEMPERATURE_NOTIFICATION_UUID -> if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
             temperatureWithoutCalibration(state, value)
         } else temperature(state, value)
-        CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID -> if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
+        CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID -> (if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
             Jacket6ProProtocol.fanUpdate(state, value)
         } else state.deviceType?.let { type ->
             CoolerTelemetryParser.fanPercent(value, type)?.let {
                 Update(state.copy(fanPercent = it, fanRaw = value[0].toInt() and 0xFF))
             }
-        }
-        CoolerBleConstants.LIGHT_CONTROL_UUID -> RGBConfig.fromNotification(value, state.rgb)?.let {
-            Update(state.copy(rgb = it))
-        }
-        CoolerBleConstants.COOLING_SWITCH_UUID -> if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
+        })?.copy(configurationUuid = uuid)
+        CoolerBleConstants.LIGHT_CONTROL_UUID -> light(state, value)
+        CoolerBleConstants.COOLING_SWITCH_UUID -> (if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
             value.firstOrNull()?.let { Jacket6ProProtocol.hallUpdate(state, it) }
         } else when (value.firstOrNull()) {
             CoolerBleConstants.COOLING_SWITCH_ON -> Update(state.copy(coolingOn = true).withFanMode())
             CoolerBleConstants.COOLING_SWITCH_OFF -> Update(state.copy(coolingOn = false).withFanMode())
             else -> null
-        }
+        })?.copy(configurationUuid = uuid)
         CoolerBleConstants.STATUS_UUID -> if (state.deviceType?.usesJacket6ProFamilyProtocol == true) {
             Jacket6ProProtocol.statusUpdate(state, value)
         } else when (CoolerTelemetryParser.unsignedByte(value)) {
@@ -50,15 +53,26 @@ internal object CoolerTelemetryReducer {
             Update(state.copy(powerW = it))
         }
         CoolerBleConstants.PROTECTION_UUID -> CoolerTelemetryParser.unsignedByte(value)?.let {
-            Update(state.copy(overcoldOn = it and 0x04 != 0))
+            Update(state.copy(overcoldOn = it and 0x04 != 0), configurationUuid = uuid)
         }
         CoolerBleConstants.BOOST_CONTROL_UUID -> booleanSwitch(value)?.let {
-            Update(state.copy(boostOn = it))
+            Update(state.copy(boostOn = it), configurationUuid = uuid)
         }
         CoolerBleConstants.AUTO_MODE_CONTROL_UUID -> booleanSwitch(value)?.let {
-            Update(state.copy(smartOn = it).withFanMode())
+            Update(state.copy(smartOn = it).withFanMode(), configurationUuid = uuid)
         }
         else -> null
+    }
+
+    private fun light(state: CoolerLiveState, value: ByteArray): Update? {
+        val mode = value.firstOrNull() ?: return null
+        val uuid = CoolerBleConstants.LIGHT_CONTROL_UUID
+        if (LightEffect.fromCode(mode) == null) {
+            return Update(state, configurationUuid = uuid, unknownLightMode = true)
+        }
+        return RGBConfig.fromNotification(value, state.rgb)?.let {
+            Update(state.copy(rgb = it), configurationUuid = uuid)
+        }
     }
 
     private fun booleanSwitch(value: ByteArray): Boolean? = when (CoolerTelemetryParser.unsignedByte(value)) {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -53,7 +54,7 @@ class ProfileRepositoryTest {
             assertNull(repository.recordConnection(connected(address = address)))
         }
         assertTrue(store.commits.isEmpty())
-        assertTrue(repository.profiles.first().isEmpty())
+        assertTrue(repository.observeProfileSnapshot { throw it }.first().profiles.isEmpty())
     }
 
     @Test
@@ -72,7 +73,7 @@ class ProfileRepositoryTest {
         assertEquals(FanMode.MANUAL, saved.fanMode)
         assertEquals(1, store.commits.size)
         assertEquals(saved.id, store.commits.single()[activeKey])
-        assertEquals(listOf(saved), repository.profiles.first())
+        assertEquals(listOf(saved), repository.observeProfileSnapshot { throw it }.first().profiles)
         assertEquals(saved, repository.loadActiveProfile())
         assertNull(store.snapshot[serviceKey])
         assertNull(repository.loadServiceProfile())
@@ -108,7 +109,7 @@ class ProfileRepositoryTest {
             assertEquals(original.rgb, saved.rgb)
             assertEquals(CoolerDeviceType.JACKET_8_PRO, saved.deviceType)
             assertTrue(saved.lastConnectedAtMs >= before)
-            assertEquals(listOf(saved), repository.profiles.first())
+            assertEquals(listOf(saved), repository.observeProfileSnapshot { throw it }.first().profiles)
             assertEquals(saved, repository.loadActiveProfile())
         }
         assertEquals(3, store.commits.size)
@@ -131,7 +132,7 @@ class ProfileRepositoryTest {
         assertEquals(active.createdAtMs, saved.createdAtMs)
         assertEquals(active.fanPercent, saved.fanPercent)
         assertEquals(active.fanMode, saved.fanMode)
-        assertEquals(listOf(saved, unrelated), repository.profiles.first())
+        assertEquals(listOf(saved, unrelated), repository.observeProfileSnapshot { throw it }.first().profiles)
         assertEquals(saved, repository.loadServiceProfile())
         assertEquals(saved.id, store.snapshot[serviceKey])
         assertEquals(1, store.commits.size)
@@ -164,7 +165,7 @@ class ProfileRepositoryTest {
         val saved = repository.recordConnection(connected())!!
         assertEquals(oldest.id, saved.id)
         assertEquals(oldest.createdAtMs, saved.createdAtMs)
-        assertEquals(2, repository.profiles.first().size)
+        assertEquals(2, repository.observeProfileSnapshot { throw it }.first().profiles.size)
         assertEquals(unrelated, repository.loadServiceProfile())
         assertEquals(saved, repository.loadActiveProfile())
     }
@@ -177,7 +178,7 @@ class ProfileRepositoryTest {
             async { repository.recordConnection(connected(session = session))!! }
         }.awaitAll()
         assertEquals(1, records.map { it.id }.distinct().size)
-        assertEquals(1, repository.profiles.first().size)
+        assertEquals(1, repository.observeProfileSnapshot { throw it }.first().profiles.size)
         store.commits.forEach { snapshot ->
             val profiles = ProfileJson.parse(snapshot[profilesKey]).profiles
             assertEquals(profiles.single().id, snapshot[activeKey])
@@ -211,10 +212,10 @@ class ProfileRepositoryTest {
         val repository = ProfileRepository(store)
         assertEquals(original, repository.loadActiveProfile())
         assertNull(repository.loadServiceProfile())
-        assertNull(repository.serviceProfile.first())
+        assertNull(repository.observeServiceProfile { throw it }.first())
         repository.setServiceProfile(original.id)
         assertEquals(original, repository.loadServiceProfile())
-        assertEquals(original, repository.serviceProfile.first())
+        assertEquals(original, repository.observeServiceProfile { throw it }.first())
         repository.setServiceProfile(null)
         assertNull(store.snapshot[serviceKey])
         assertNull(repository.loadServiceProfile())
@@ -232,7 +233,7 @@ class ProfileRepositoryTest {
 
         val stale = ProfileRepository(TestPreferencesStore(profilePreferences(service = "deleted")))
         assertNull(stale.loadServiceProfile())
-        assertNull(stale.serviceProfile.first())
+        assertNull(stale.observeServiceProfile { throw it }.first())
     }
 
     @Test
@@ -244,11 +245,11 @@ class ProfileRepositoryTest {
         ))
         val repository = ProfileRepository(store)
         assertNull(repository.loadDefaultProfile())
-        assertNull(repository.defaultProfile.first())
+        assertNull(repository.observeProfileSnapshot { throw it }.first().defaultProfile)
 
         repository.setDefaultProfile(other.id)
         assertEquals(other, repository.loadDefaultProfile())
-        assertEquals(other, repository.defaultProfile.first())
+        assertEquals(other, repository.observeProfileSnapshot { throw it }.first().defaultProfile)
         assertEquals(other.id, store.snapshot[defaultKey])
         assertEquals(original, repository.loadActiveProfile())
         assertEquals(original, repository.loadServiceProfile())
@@ -271,7 +272,7 @@ class ProfileRepositoryTest {
 
         val stale = ProfileRepository(TestPreferencesStore(profilePreferences(default = "deleted")))
         assertNull(stale.loadDefaultProfile())
-        assertNull(stale.defaultProfile.first())
+        assertNull(stale.observeProfileSnapshot { throw it }.first().defaultProfile)
     }
 
     @Test
@@ -284,7 +285,7 @@ class ProfileRepositoryTest {
         val repository = ProfileRepository(store)
         val observed = mutableListOf<CoolerProfile?>()
         val collection = launch(start = CoroutineStart.UNDISPATCHED) {
-            repository.serviceProfile.take(2).toList(observed)
+            repository.observeServiceProfile { throw it }.take(2).toList(observed)
         }
         repository.delete(original.id)
         collection.join()
@@ -311,7 +312,7 @@ class ProfileRepositoryTest {
         repository.delete(other.id)
         assertEquals(retained, repository.loadActiveProfile())
         assertEquals(retained, repository.loadServiceProfile())
-        assertEquals(listOf(retained), repository.profiles.first())
+        assertEquals(listOf(retained), repository.observeProfileSnapshot { throw it }.first().profiles)
     }
 
     @Test
@@ -324,7 +325,7 @@ class ProfileRepositoryTest {
         val repository = ProfileRepository(store)
         val observed = mutableListOf<CoolerProfile?>()
         val collection = launch(start = CoroutineStart.UNDISPATCHED) {
-            repository.defaultProfile.take(2).toList(observed)
+            repository.observeProfileSnapshot { throw it }.map { it.defaultProfile }.take(2).toList(observed)
         }
         repository.delete(original.id)
         collection.join()
@@ -359,12 +360,11 @@ class ProfileRepositoryTest {
             ).toPreferences()
             val store = TestPreferencesStore(initial)
             val repository = ProfileRepository(store)
-            expectFailure<IOException> { repository.profiles.first() }
+            expectFailure<IOException> { repository.observeProfileSnapshot { throw it }.first() }
             expectFailure<IOException> { repository.loadActiveProfile() }
             expectFailure<IOException> { repository.loadServiceProfile() }
-            expectFailure<IOException> { repository.serviceProfile.first() }
+            expectFailure<IOException> { repository.observeServiceProfile { throw it }.first() }
             expectFailure<IOException> { repository.loadDefaultProfile() }
-            expectFailure<IOException> { repository.defaultProfile.first() }
             expectFailure<IOException> { repository.recordConnection(connected()) }
             expectFailure<IOException> { repository.delete("saved") }
             expectFailure<IOException> { repository.setServiceProfile("saved") }
@@ -376,12 +376,11 @@ class ProfileRepositoryTest {
             assertEquals("saved", store.snapshot[activeKey])
             assertNull(store.snapshot[serviceKey])
             assertNull(repository.loadServiceProfile())
-            assertNull(repository.serviceProfile.first())
+            assertNull(repository.observeServiceProfile { throw it }.first())
             // The remaining reference still requires the corrupt document and must report it.
             expectFailure<IOException> { repository.loadDefaultProfile() }
             repository.setDefaultProfile(null)
             assertNull(repository.loadDefaultProfile())
-            assertNull(repository.defaultProfile.first())
             assertEquals(corrupt, store.snapshot[profilesKey])
             expectFailure<IOException> { repository.loadActiveProfile() }
         }
@@ -393,10 +392,9 @@ class ProfileRepositoryTest {
         val repository = ProfileRepository(store)
         assertNull(repository.loadActiveProfile())
         assertNull(repository.loadServiceProfile())
-        assertNull(repository.serviceProfile.first())
+        assertNull(repository.observeServiceProfile { throw it }.first())
         assertNull(repository.loadDefaultProfile())
-        assertNull(repository.defaultProfile.first())
-        expectFailure<IOException> { repository.profiles.first() }
+        expectFailure<IOException> { repository.observeProfileSnapshot { throw it }.first() }
         assertEquals("[", store.snapshot[profilesKey])
         assertTrue(store.commits.isEmpty())
     }
@@ -410,8 +408,8 @@ class ProfileRepositoryTest {
                     throw failure
             }
             val repository = ProfileRepository(store)
-            assertSame(failure, expectFailure<Exception> { repository.profiles.first() })
-            assertSame(failure, expectFailure<Exception> { repository.serviceProfile.first() })
+            assertSame(failure, expectFailure<Exception> { repository.observeProfileSnapshot { throw it }.first() })
+            assertSame(failure, expectFailure<Exception> { repository.observeServiceProfile { throw it }.first() })
             assertSame(failure, expectFailure<Exception> { repository.loadActiveProfile() })
             assertSame(failure, expectFailure<Exception> { repository.recordConnection(connected()) })
             assertSame(failure, expectFailure<Exception> { repository.delete("saved") })

@@ -26,6 +26,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -173,6 +174,60 @@ class ProfileMutationCoordinatorTest {
     }
 
     @Test
+    fun `record queued for an intermediate session cannot resurrect a deleted profile but a new session can`() = runTest {
+        val enteredDelete = CompletableDeferred<Unit>()
+        val finishDelete = CompletableDeferred<Unit>()
+        val store = TestPreferencesStore(profilePreferences(saved))
+        val repository = ProfileRepository(store)
+        val other = connected.copy(deviceAddress = "11:22:33:44:55:66", connectionSessionId = 2L)
+        var current = other
+        val coordinator = ProfileMutationCoordinator(
+            scope = backgroundScope,
+            record = { repository.recordConnection(it) },
+            delete = { id ->
+                enteredDelete.complete(Unit)
+                finishDelete.await()
+                repository.delete(id)
+            },
+        )
+        val deletion = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.deleteProfile(saved.id) { current }
+        }
+        enteredDelete.await()
+        val intermediate = connected.copy(
+            deviceAddress = saved.macAddress.lowercase(Locale.ROOT),
+            connectionSessionId = 3L,
+        )
+        current = intermediate
+        val recording = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.recordConnection(intermediate)
+        }
+        val replacement = other.copy(connectionSessionId = 4L)
+        current = replacement
+        val unrelatedRecording = async(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.recordConnection(replacement)
+        }
+        runCurrent()
+        assertFalse(recording.isCompleted)
+        assertFalse(unrelatedRecording.isCompleted)
+        assertTrue(store.commits.isEmpty())
+
+        finishDelete.complete(Unit)
+        val result = deletion.await()
+        assertEquals(saved, result.profile)
+        assertSame(replacement, result.state)
+        recording.await()
+        unrelatedRecording.await()
+        assertEquals(2, store.commits.size)
+        val remaining = repository.observeProfileSnapshot { throw it }.first().profiles
+        assertEquals(listOf(other.deviceAddress), remaining.map { it.macAddress })
+
+        coordinator.recordConnection(connected.copy(connectionSessionId = 5L))
+        assertEquals(3, store.commits.size)
+        assertEquals(saved.macAddress, repository.loadActiveProfile()?.macAddress)
+    }
+
+    @Test
     fun `failed deletion does not suppress the queued record and the lane remains usable`() = runTest {
         val enteredDelete = CompletableDeferred<Unit>()
         val failDelete = CompletableDeferred<Unit>()
@@ -190,7 +245,8 @@ class ProfileMutationCoordinatorTest {
             },
         )
         val deletion = async(start = CoroutineStart.UNDISPATCHED) {
-            expectFailure<IOException> { coordinator.deleteProfile(saved.id, connected) }
+            val other = connected.copy(deviceAddress = "11:22:33:44:55:66", connectionSessionId = 2L)
+            expectFailure<IOException> { coordinator.deleteProfile(saved.id) { other } }
         }
         enteredDelete.await()
         val recording = async(start = CoroutineStart.UNDISPATCHED) {
@@ -223,10 +279,10 @@ class ProfileMutationCoordinatorTest {
         assertNull(committed[activeKey])
         assertNull(committed[serviceKey])
         assertNull(committed[defaultKey])
-        assertEquals(listOf(other), repository.profiles.first())
+        assertEquals(listOf(other), repository.observeProfileSnapshot { throw it }.first().profiles)
         coordinator.recordConnection(connected)
         assertEquals(1, store.commits.size)
-        assertEquals(listOf(other), repository.profiles.first())
+        assertEquals(listOf(other), repository.observeProfileSnapshot { throw it }.first().profiles)
     }
 
     @Test
@@ -247,7 +303,7 @@ class ProfileMutationCoordinatorTest {
         assertNull(committed[activeKey])
         assertNull(committed[serviceKey])
         assertNull(committed[defaultKey])
-        assertEquals(listOf(saved), repository.profiles.first())
+        assertEquals(listOf(saved), repository.observeProfileSnapshot { throw it }.first().profiles)
         coordinator.recordConnection(connected)
         assertEquals(2, store.commits.size)
         assertEquals(saved.id, repository.loadActiveProfile()?.id)
@@ -267,7 +323,7 @@ class ProfileMutationCoordinatorTest {
         assertEquals(actual, coordinator.deleteProfile(saved.id, connected))
         coordinator.recordConnection(connected)
         assertEquals(1, records)
-        assertEquals(connected.deviceAddress, repository.profiles.first().single().macAddress)
+        assertEquals(connected.deviceAddress, repository.observeProfileSnapshot { throw it }.first().profiles.single().macAddress)
     }
 
     @Test

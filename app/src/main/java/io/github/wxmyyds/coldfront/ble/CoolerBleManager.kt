@@ -21,7 +21,6 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.core.util.size
 import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.Mode
 import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState
 import io.github.wxmyyds.coldfront.domain.CoolerBleConstants
@@ -35,7 +34,6 @@ import io.github.wxmyyds.coldfront.domain.ConnectionStage
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.HallMode
 import io.github.wxmyyds.coldfront.domain.Jacket6ProProtocol
-import io.github.wxmyyds.coldfront.domain.LightEffect
 import io.github.wxmyyds.coldfront.domain.RGBConfig
 import io.github.wxmyyds.coldfront.domain.RgbWriteState
 import io.github.wxmyyds.coldfront.domain.RgbWriteStatus
@@ -116,7 +114,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         val scanner: BluetoothLeScanner,
         val callback: ScanCallback,
         val connection: Session?,
-    )
+    ) {
+        val advertisements = ScanAdvertisements()
+    }
     private var session: Session? = null
     private var scanSession: ScanSession? = null
     private var nextSessionId = SystemClock.elapsedRealtimeNanos()
@@ -274,12 +274,15 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                 }
                 return
             }
-            recordRaw(result)
-            val device = identify(result) ?: return
-            _discoveredDevices.update { list ->
-                if (list.any { it.address == device.address }) {
-                    list.map { if (it.address == device.address) device else it }
-                } else list + device
+            val advertisement = result.toAdvertisement()
+            val entry = scan.advertisements.accept(advertisement)
+            _discoveredDevices.value = scan.advertisements.devices()
+            _rawDevices.value = scan.advertisements.diagnostics()
+            if (advertisement.msd.isNotEmpty() || advertisement.serviceUuids.isNotEmpty() ||
+                advertisement.serviceData.isNotEmpty()
+            ) {
+                Log.d("BleDiag", "${entry.address} name=${entry.name} rssi=${entry.rssi} " +
+                    "msd=${entry.msd} uuids=${entry.serviceUuids} svcData=${entry.serviceData}")
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "Scan permission revoked", e)
@@ -288,69 +291,26 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         }
     }
 
-    private fun recordRaw(result: ScanResult) {
-        val record = result.scanRecord ?: return
-        val msdSparse = record.manufacturerSpecificData
-        val msd = buildList {
-            for (i in 0 until msdSparse.size) {
-                add(msdSparse.keyAt(i) to (msdSparse.valueAt(i)?.toHex() ?: ""))
+    private fun ScanResult.toAdvertisement(): ScanAdvertisement {
+        val record = scanRecord
+        val msd = buildMap {
+            record?.manufacturerSpecificData?.let { data ->
+                for (i in 0 until data.size()) {
+                    put(data.keyAt(i), data.valueAt(i) ?: byteArrayOf())
+                }
             }
         }
-        val payload = msdSparse.get(CoolerBleConstants.MSD_COMPANY_ID)
-        val coolerType = if (payload != null && payload.size > 1) {
-            CoolerDeviceType.fromMsdType(
-                payload[0].toInt() and 0xFF,
-                payload[1].toInt() and 0xFF,
-                entryName(record.deviceName, result.device),
-            )
-        } else null
-        val entry = BleScanDiagnostic(
-            address = result.device.address,
-            name = record.deviceName ?: result.device.safeName(),
-            rssi = result.rssi,
+        return ScanAdvertisement(
+            address = device.address,
+            name = record?.deviceName?.takeIf { it.isNotBlank() } ?: device.safeName(),
+            rssi = rssi,
             msd = msd,
-            serviceUuids = record.serviceUuids?.map { it.toString() } ?: emptyList(),
-            serviceData = record.serviceData?.entries?.map { (k, v) -> k.uuid.toString() to (v?.toHex() ?: "") }
-                ?: emptyList(),
-            coolerType = coolerType,
+            serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty(),
+            serviceData = record?.serviceData?.entries?.associate { (key, value) ->
+                key.uuid to (value ?: byteArrayOf())
+            }.orEmpty(),
         )
-        if (msd.isNotEmpty() || entry.serviceUuids.isNotEmpty() || entry.serviceData.isNotEmpty()) {
-            Log.d("BleDiag", "${entry.address} name=${entry.name} rssi=${entry.rssi} " +
-                "msd=${entry.msd} uuids=${entry.serviceUuids} svcData=${entry.serviceData}")
-        }
-        _rawDevices.update { list ->
-            (list.filterNot { it.address == entry.address } + entry).sortedByDescending { it.rssi }.take(120)
-        }
     }
-
-    private fun identify(result: ScanResult): CoolerDevice? {
-        val device = result.device
-        val record = result.scanRecord
-        val name = record?.deviceName ?: device.safeName()
-        val msd = record?.manufacturerSpecificData?.get(CoolerBleConstants.MSD_COMPANY_ID)
-        val serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty()
-        val msdType = if (msd != null && msd.size > CoolerBleConstants.MSD_INDEX_SUB_TYPE) {
-            CoolerDeviceType.fromMsdType(
-                msd[CoolerBleConstants.MSD_INDEX_MAIN_TYPE].toInt() and 0xFF,
-                msd[CoolerBleConstants.MSD_INDEX_SUB_TYPE].toInt() and 0xFF,
-                name,
-            )
-        } else null
-        val type = msdType ?: CoolerDeviceType.fromBleName(name) ?: return null
-        // The official 6-family scanner requires both the MSD type and the 4a41 family UUID.
-        // Keep legacy and name-only fallback devices out of this path.
-        if (type.usesJacket6ProFamilyProtocol &&
-            !Jacket6ProProtocol.isAdvertisement(
-                msd?.getOrNull(CoolerBleConstants.MSD_INDEX_MAIN_TYPE)?.toInt()?.and(0xFF) ?: -1,
-                msd?.getOrNull(CoolerBleConstants.MSD_INDEX_SUB_TYPE)?.toInt()?.and(0xFF) ?: -1,
-                serviceUuids,
-            )
-        ) return null
-        return CoolerDevice(device.address, name, type, result.rssi, matchedByName = msdType == null)
-    }
-
-    private fun entryName(advertised: String?, device: BluetoothDevice): String? =
-        advertised ?: device.safeName()
 
     // All entry points use the same permission, address, adapter, and exception handling.
     fun connect(device: CoolerDevice) = onMain {
@@ -959,12 +919,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         if (update?.temperatureReported == true) s.lastTempUpdateMs = SystemClock.elapsedRealtime()
         val committed = confirmedConfigurationState(previous, uuid, update)
         _state.value = committed
-        if (uuid == CoolerBleConstants.LIGHT_CONTROL_UUID && update == null &&
-            value.isNotEmpty() && LightEffect.fromCode(value[0]) == null
+        if (update?.unknownLightMode == true) maybeSendDefaultLight(s)
+        if (update?.temperatureReported == true || uuid == CoolerBleConstants.LIGHT_CONTROL_UUID ||
+            update?.configurationUuid == CoolerBleConstants.LIGHT_CONTROL_UUID
         ) {
-            maybeSendDefaultLight(s)
-        }
-        if (update?.temperatureReported == true || uuid == CoolerBleConstants.LIGHT_CONTROL_UUID) {
             // Even an unchanged temperature report extends the watchdog deadline.
             s.telemetryChanges.value++
         }

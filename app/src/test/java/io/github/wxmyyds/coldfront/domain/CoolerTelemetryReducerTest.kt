@@ -35,8 +35,7 @@ class CoolerTelemetryReducerTest {
             CoolerBleConstants.BOOST_CONTROL_UUID,
         )
         for (uuid in uuids) {
-            // handleData advances the write-fallback revision only for a non-null reduction.
-            assertNull("Empty $uuid must not suppress an acknowledged write", reduce(uuid, byteArrayOf()))
+            assertNull("Empty $uuid must not report a value", reduce(uuid, byteArrayOf()))
         }
     }
 
@@ -69,7 +68,9 @@ class CoolerTelemetryReducerTest {
 
     @Test
     fun `unknown control values and undecodable packets are not authoritative`() {
-        assertNull(reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(0x11)))
+        val unknownLight = requireNotNull(reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(0x11)))
+        assertTrue(unknownLight.unknownLightMode)
+        assertEquals(state, unknownLight.state)
         assertNull(reduce(CoolerBleConstants.AUTO_MODE_CONTROL_UUID, byteArrayOf(2)))
         assertNull(reduce(CoolerBleConstants.BOOST_CONTROL_UUID, byteArrayOf(-1)))
         assertNull(reduce(CoolerBleConstants.STATUS_UUID, byteArrayOf(0x7F, 20)))
@@ -119,7 +120,9 @@ class CoolerTelemetryReducerTest {
         assertEquals(100, reduce(CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID, byteArrayOf(80))?.state?.fanPercent)
         assertEquals(state.rgb?.copy(effect = LightEffect.OFF), reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(6))?.state?.rgb)
         // 0x05 (official scene effect, not offered by the app) is unknown: no state update.
-        assertNull(reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(5)))
+        val sceneLight = requireNotNull(reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(5)))
+        assertTrue(sceneLight.unknownLightMode)
+        assertEquals(state, sceneLight.state)
         assertNull(CoolerTelemetryReducer.reduce(state.copy(rgb = null), CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(4)))
         assertEquals(RGBConfig(LightEffect.ALWAYS_BRIGHT, 200, 30, 40), reduce(CoolerBleConstants.LIGHT_CONTROL_UUID, byteArrayOf(4, 200.toByte(), 30, 40))?.state?.rgb)
         assertEquals(6200, reduce(CoolerBleConstants.RPM_UUID, byteArrayOf(0x18, 0x38))?.state?.fanRpm)

@@ -17,7 +17,7 @@ class PowerLimitNoticeStateTest {
         val restored = restoredState(acknowledged).normalized(sessionId, powerLimited = true, limit = limit)
 
         assertEquals(acknowledged, restored)
-        assertFalse(restored.shouldShow(powerLimited = true, limit = limit))
+        assertFalse(restored.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -26,7 +26,7 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = true, limit = limit)
 
         assertNull(restored.acknowledgedLimit)
-        assertTrue(restored.shouldShow(powerLimited = true, limit = limit))
+        assertTrue(restored.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -34,7 +34,7 @@ class PowerLimitNoticeStateTest {
         var notice = PowerLimitNoticeState(sessionId, acknowledgedLimit = limit)
         repeat(3) {
             notice = notice.normalized(sessionId, powerLimited = true, limit = limit)
-            assertFalse(notice.shouldShow(powerLimited = true, limit = limit))
+            assertFalse(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
         }
     }
 
@@ -45,10 +45,10 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = true, limit = changedLimit)
 
         assertNull(notice.acknowledgedLimit)
-        assertTrue(notice.shouldShow(powerLimited = true, limit = changedLimit))
+        assertTrue(notice.shouldShow(powerLimited = true, limit = changedLimit, isPageActive = true))
         notice = restoredState(notice.copy(acknowledgedLimit = changedLimit))
             .normalized(sessionId, powerLimited = true, limit = changedLimit)
-        assertFalse(notice.shouldShow(powerLimited = true, limit = changedLimit))
+        assertFalse(notice.shouldShow(powerLimited = true, limit = changedLimit, isPageActive = true))
     }
 
     @Test
@@ -57,7 +57,7 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = true, limit = 4)
         notice = restoredState(notice).normalized(sessionId, powerLimited = true, limit = limit)
 
-        assertTrue(notice.shouldShow(powerLimited = true, limit = limit))
+        assertTrue(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -66,9 +66,9 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = false, limit = 8)
 
         assertNull(notice.acknowledgedLimit)
-        assertFalse(notice.shouldShow(powerLimited = false, limit = 8))
+        assertFalse(notice.shouldShow(powerLimited = false, limit = 8, isPageActive = true))
         notice = restoredState(notice).normalized(sessionId, powerLimited = true, limit = limit)
-        assertTrue(notice.shouldShow(powerLimited = true, limit = limit))
+        assertTrue(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -77,9 +77,9 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = false, limit = limit)
 
         assertNull(notice.acknowledgedLimit)
-        assertFalse(notice.shouldShow(powerLimited = false, limit = limit))
+        assertFalse(notice.shouldShow(powerLimited = false, limit = limit, isPageActive = true))
         assertTrue(notice.normalized(sessionId, powerLimited = true, limit = limit)
-            .shouldShow(powerLimited = true, limit = limit))
+            .shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -90,7 +90,7 @@ class PowerLimitNoticeStateTest {
 
         assertEquals(newSessionId, notice.sessionId)
         assertNull(notice.acknowledgedLimit)
-        assertTrue(notice.shouldShow(powerLimited = true, limit = limit))
+        assertTrue(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test
@@ -99,10 +99,19 @@ class PowerLimitNoticeStateTest {
             .normalized(sessionId, powerLimited = false, limit = null)
 
         assertNull(notice.acknowledgedLimit)
-        assertFalse(notice.shouldShow(powerLimited = false, limit = null))
-        assertFalse(notice.shouldShow(powerLimited = true, limit = null))
+        assertFalse(notice.shouldShow(powerLimited = false, limit = null, isPageActive = true))
+        assertFalse(notice.shouldShow(powerLimited = true, limit = null, isPageActive = true))
         assertTrue(notice.normalized(sessionId, powerLimited = true, limit = limit)
-            .shouldShow(powerLimited = true, limit = limit))
+            .shouldShow(powerLimited = true, limit = limit, isPageActive = true))
+    }
+
+    @Test
+    fun `hidden Home defers an unacknowledged limit until it becomes active`() {
+        val notice = PowerLimitNoticeState(sessionId).normalized(sessionId, powerLimited = true, limit = limit)
+        assertFalse(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = false))
+        assertTrue(notice.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
+        val acknowledged = notice.copy(acknowledgedLimit = limit)
+        assertFalse(acknowledged.shouldShow(powerLimited = true, limit = limit, isPageActive = true))
     }
 
     @Test

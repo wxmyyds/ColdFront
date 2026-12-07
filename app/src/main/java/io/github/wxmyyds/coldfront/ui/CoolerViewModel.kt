@@ -10,6 +10,7 @@ import io.github.wxmyyds.coldfront.ble.BleManagerHolder
 import io.github.wxmyyds.coldfront.ble.BleScanDiagnostic
 import io.github.wxmyyds.coldfront.data.AppSettings
 import io.github.wxmyyds.coldfront.data.ProfileRepository
+import io.github.wxmyyds.coldfront.data.ProfileSnapshot
 import io.github.wxmyyds.coldfront.data.SettingsRepository
 import io.github.wxmyyds.coldfront.domain.CoolerDevice
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
@@ -23,12 +24,13 @@ import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /** UI 状态桥接；传输生命周期和成功连接记录由各自的所有者管理。 */
@@ -56,17 +58,9 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     private fun <T> Flow<T>.uiState(initial: T): StateFlow<T> =
         storageStateIn(viewModelScope, initial, ::reportStorageError)
 
-    private val _profilesLoaded = MutableStateFlow(false)
-    val profilesLoaded: StateFlow<Boolean> = _profilesLoaded.asStateFlow()
-    val profiles = profileRepo.observeProfiles(::reportStorageError)
-        .onEach { _profilesLoaded.value = true }
-        .uiState(emptyList())
-    // null 是有效值，表示没有启动默认设备；加载完成状态单独记录。
-    private val _defaultDeviceLoaded = MutableStateFlow(false)
-    val defaultDeviceLoaded: StateFlow<Boolean> = _defaultDeviceLoaded.asStateFlow()
-    val defaultDevice: StateFlow<CoolerProfile?> = profileRepo.observeDefaultProfile(::reportStorageError)
-        .onEach { _defaultDeviceLoaded.value = true }
-        .uiState<CoolerProfile?>(null)
+    // null 表示还无法确定启动默认设备。列表有独立的就绪标记，随整个快照一起发布。
+    val profileSnapshot: StateFlow<ProfileSnapshot?> = profileRepo.observeProfileSnapshot(::reportStorageError)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
     private val backgroundResume = BackgroundResume(
         lifecycle = ProcessLifecycleOwner.get().lifecycle,
         scope = viewModelScope,

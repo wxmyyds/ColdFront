@@ -39,11 +39,10 @@ import io.github.wxmyyds.coldfront.data.PaletteStyles
 @Composable
 fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Unit) {
     val strings = LocalStrings.current
-    val profiles by vm.profiles.collectAsStateWithLifecycle()
-    val defaultDevice by vm.defaultDevice.collectAsStateWithLifecycle()
-    val defaultDeviceLoaded by vm.defaultDeviceLoaded.collectAsStateWithLifecycle()
+    val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
+    val profiles = snapshot?.profiles.orEmpty()
     val defaultDeviceOptions = listOf<String?>(null) + profiles.map { it.id }
-    val defaultDeviceId = defaultDevice?.id
+    val defaultDeviceId = snapshot?.defaultProfile?.id
     val dynamicColor = settings.dynamicColor
     val darkMode = settings.darkMode
     val appLanguage = settings.appLanguage
@@ -142,8 +141,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
             }
 
             SegmentedGroup {
-                // 加载完成前不显示档案，避免把未加载误显示成不自动连接。
-                item(key = "defaultDevice", visible = defaultDeviceLoaded) {
+                // 默认设备已知后才显示选项。
+                item(key = "defaultDevice", visible = snapshot != null) {
                     SegmentedDropdownRow(
                         title = strings.settingsDefaultDevice,
                         summary = strings.settingsDefaultDeviceDesc,

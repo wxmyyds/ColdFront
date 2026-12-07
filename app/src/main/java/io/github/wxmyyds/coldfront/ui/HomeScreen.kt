@@ -75,7 +75,7 @@ private enum class HomeContentState { Connected, Connecting, Failed, Idle }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
+fun HomeScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Unit) {
     val strings = LocalStrings.current
     val state by vm.liveState.collectAsStateWithLifecycle()
     val contentState = when (state.connection) {
@@ -109,7 +109,7 @@ fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    ConnectedContent(vm, state)
+                    ConnectedContent(vm, state, isPageActive)
                 }
             } else {
                 // 短窗口仍保持最小高度，内容超出时允许向下滚动。
@@ -138,7 +138,7 @@ fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState) {
+private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState, isPageActive: Boolean) {
     val strings = LocalStrings.current
 
     if (state.telemetryDegraded) {
@@ -170,7 +170,7 @@ private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState) {
     LaunchedEffect(state.connectionSessionId, state.powerLimited, limit) {
         savedNotice = savedNotice.normalized(state.connectionSessionId, state.powerLimited, limit)
     }
-    if (notice.shouldShow(state.powerLimited, limit)) {
+    if (notice.shouldShow(state.powerLimited, limit, isPageActive && state.isConnected)) {
         AlertDialog(
             onDismissRequest = { savedNotice = notice.copy(acknowledgedLimit = limit) },
             title = { Text(strings.homePowerLimitedTitle) },

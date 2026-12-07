@@ -1,5 +1,6 @@
 package io.github.wxmyyds.coldfront.ui
 
+import io.github.wxmyyds.coldfront.data.normalizeMacAddress
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import io.github.wxmyyds.coldfront.util.CommandMailbox
@@ -16,13 +17,22 @@ internal class ProfileMutationCoordinator(
 ) {
     data class Deletion(val profile: CoolerProfile?, val state: CoolerLiveState)
 
+    private class PendingRecord(val state: CoolerLiveState)
+
     private val mailbox = CommandMailbox(scope)
-    // Mailbox actions are the only code that accesses this set, even when storage suspends.
+    private val pendingRecords = mutableSetOf<PendingRecord>()
+    // Only the mailbox consumer reads or updates suppression.
     private val ignoredSessions = mutableSetOf<Long>()
 
     suspend fun recordConnection(state: CoolerLiveState) {
-        mailbox.execute {
-            if (state.connectionSessionId !in ignoredSessions) record(state)
+        val pending = PendingRecord(state)
+        synchronized(pendingRecords) { pendingRecords.add(pending) }
+        try {
+            mailbox.execute {
+                if (state.connectionSessionId !in ignoredSessions) record(state)
+            }
+        } finally {
+            synchronized(pendingRecords) { pendingRecords.remove(pending) }
         }
     }
 
@@ -31,16 +41,20 @@ internal class ProfileMutationCoordinator(
         // appeared while deletion waited in the queue; keep the snapshot across the suspended transaction.
         val stateAtStart = currentState()
         val removed = delete(id)
-        // A reconnect to the same address may finish while DataStore is suspended. The mailbox holds
-        // its queued record event until this post-commit snapshot has been captured.
         val state = currentState()
-        // Use the committed deletion, not a potentially stale UI snapshot. If deletion fails, this
-        // session remains eligible for recording; a later session has a distinct ID.
-        if (removed != null && removed.macAddress.equals(state.deviceAddress, ignoreCase = true)) {
-            ignoredSessions.add(state.connectionSessionId)
-        }
-        if (removed != null && removed.macAddress.equals(stateAtStart.deviceAddress, ignoreCase = true)) {
-            ignoredSessions.add(stateAtStart.connectionSessionId)
+        val removedAddress = normalizeMacAddress(removed?.macAddress)
+        if (removedAddress != null) {
+            fun suppress(candidate: CoolerLiveState) {
+                if (removedAddress == normalizeMacAddress(candidate.deviceAddress)) {
+                    ignoredSessions.add(candidate.connectionSessionId)
+                }
+            }
+
+            suppress(stateAtStart)
+            suppress(state)
+            // A record admitted while the transaction was suspended can be the only trace of
+            // an intermediate session. Capture those requests before the mailbox advances.
+            synchronized(pendingRecords) { pendingRecords.forEach { suppress(it.state) } }
         }
         Deletion(removed, state)
     }

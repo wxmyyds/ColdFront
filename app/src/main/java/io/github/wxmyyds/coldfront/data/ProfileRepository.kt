@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,35 +29,53 @@ private val Context.profileDataStore by preferencesDataStore(name = "cooler_prof
 // deduplication operate on the final target, including when a start needs a compensating write.
 private val serviceProfileMutations = Mutex()
 
+/** One UI publication of the profile list and its startup default. */
+data class ProfileSnapshot(
+    val profiles: List<CoolerProfile>,
+    val defaultProfile: CoolerProfile?,
+    // An absent default key is readable even before the first successful document decode.
+    val profilesLoaded: Boolean,
+)
+
 /** Profile mutations and their references are committed in one DataStore transaction. */
 class ProfileRepository internal constructor(private val dataStore: DataStore<Preferences>) {
     constructor(context: Context) : this(context.applicationContext.profileDataStore)
 
-    /** Strict reads still fail on corrupt data; observers opt into per-snapshot recovery below. */
-    val profiles: Flow<List<CoolerProfile>> = observeProfiles { throw it }
+    /**
+     * A broken document retains the last valid list and selection. Clearing the independent
+     * default key is visible even during corruption. Read retries retain the same snapshot state.
+     */
+    fun observeProfileSnapshot(reportError: (IOException) -> Unit): Flow<ProfileSnapshot> = flow {
+        var last: ProfileSnapshot? = null
+        var decodeErrorReported = false
+        dataStore.data.retryStorageReads(reportError).collect { prefs ->
+            val defaultId = prefs[KEY_DEFAULT]
+            val profiles = try {
+                ProfileJson.parse(prefs[KEY_PROFILES]).profiles
+            } catch (failure: IOException) {
+                if (!decodeErrorReported) {
+                    decodeErrorReported = true
+                    reportError(failure)
+                }
+                if (defaultId == null) {
+                    val snapshot = last?.copy(defaultProfile = null)
+                        ?: ProfileSnapshot(emptyList(), defaultProfile = null, profilesLoaded = false)
+                    last = snapshot
+                    emit(snapshot)
+                }
+                return@collect
+            }
+            decodeErrorReported = false
+            val snapshot = ProfileSnapshot(profiles, profiles.firstOrNull { it.id == defaultId }, profilesLoaded = true)
+            last = snapshot
+            emit(snapshot)
+        }
+    }.distinctUntilChanged()
 
-    /** Explicit service intent only: old active profiles never implicitly enable auto service. */
-    val serviceProfile: Flow<CoolerProfile?> = observeServiceProfile { throw it }
-
-    /** Startup default only: the most recently connected profile never becomes an implicit target. */
-    val defaultProfile: Flow<CoolerProfile?> = observeDefaultProfile { throw it }
-
-    /** Retain the last good list on decode failure and wait for the next DataStore snapshot. */
-    fun observeProfiles(reportError: (IOException) -> Unit): Flow<List<CoolerProfile>> =
-        dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
-            ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-        }.distinctUntilChanged()
-
-    /** Decode failures are not OFF; explicitly clearing the reference still emits null at once. */
+    /** Explicit service intent only. Decode failures retain it; clearing the reference emits OFF. */
     fun observeServiceProfile(reportError: (IOException) -> Unit): Flow<CoolerProfile?> =
         dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
             referencedProfile(prefs, KEY_SERVICE)
-        }.distinctUntilChanged()
-
-    /** Missing references are independent of the profile document, including a corrupt document. */
-    fun observeDefaultProfile(reportError: (IOException) -> Unit): Flow<CoolerProfile?> =
-        dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
-            referencedProfile(prefs, KEY_DEFAULT)
         }.distinctUntilChanged()
 
     /**

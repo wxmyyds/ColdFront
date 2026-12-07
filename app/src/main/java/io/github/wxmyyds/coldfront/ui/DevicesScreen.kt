@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.domain.ConnectionState
-import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import io.github.wxmyyds.coldfront.ui.component.AppMotion
 import io.github.wxmyyds.coldfront.ui.component.PageScaffold
@@ -61,17 +60,26 @@ import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private enum class SavedDevicesContent { Loading, Empty, List }
+
+private data class SavedDeviceConnection(val phase: ConnectionState, val address: String?)
 
 /** 设备页：保存的设备使用分组形状，添加设备使用 Extended FAB。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
+fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Unit) {
     val strings = LocalStrings.current
-    val profiles by vm.profiles.collectAsStateWithLifecycle()
-    val profilesLoaded by vm.profilesLoaded.collectAsStateWithLifecycle()
-    val state by vm.liveState.collectAsStateWithLifecycle()
+    val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
+    val profiles = snapshot?.profiles.orEmpty()
+    val profilesLoaded = snapshot?.profilesLoaded == true
+    val connections = remember(vm) {
+        vm.liveState.map { SavedDeviceConnection(it.connection, it.deviceAddress) }.distinctUntilChanged()
+    }
+    val initial = vm.liveState.value
+    val connection by connections.collectAsStateWithLifecycle(SavedDeviceConnection(initial.connection, initial.deviceAddress))
     var profileToDelete by remember { mutableStateOf<CoolerProfile?>(null) }
     val listState = rememberLazyListState()
     val motionScheme = MaterialTheme.motionScheme
@@ -126,7 +134,7 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
                             profile = profile,
                             index = index,
                             count = profiles.size,
-                            state = state,
+                            phase = connection.phase.takeIf { profile.macAddress.equals(connection.address, ignoreCase = true) },
                             onConnect = { vm.connectProfile(profile) },
                             onDelete = { profileToDelete = profile },
                         )
@@ -136,7 +144,7 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
         }
     }
 
-    profileToDelete?.let { profile ->
+    profileToDelete?.takeIf { isPageActive }?.let { profile ->
         AlertDialog(
             onDismissRequest = { profileToDelete = null },
             title = { Text(strings.devicesDelete) },
@@ -171,16 +179,14 @@ private fun SavedDeviceCard(
     profile: CoolerProfile,
     index: Int,
     count: Int,
-    state: CoolerLiveState,
+    phase: ConnectionState?,
     onConnect: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-    val connected = state.isConnected && state.deviceAddress == profile.macAddress
-    val failed = state.connection == ConnectionState.FAILED && state.deviceAddress == profile.macAddress
-    val connecting = state.connection in listOf(
-        ConnectionState.CONNECTING, ConnectionState.DISCOVERING,
-    ) && state.deviceAddress == profile.macAddress
+    val connected = phase == ConnectionState.CONNECTED
+    val failed = phase == ConnectionState.FAILED
+    val connecting = phase == ConnectionState.CONNECTING || phase == ConnectionState.DISCOVERING
 
     Surface(
         shape = segmentedRowShapes(index = index, count = count).shape,
@@ -218,11 +224,11 @@ private fun SavedDeviceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (profile.lastConnectedAtMs > 0) {
+                val lastSeen = remember(locale, profile.lastConnectedAtMs) {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(profile.lastConnectedAtMs))
+                }
                 Text(
-                    strings.devicesLastSeen.format(
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", locale)
-                            .format(Date(profile.lastConnectedAtMs))
-                    ),
+                    strings.devicesLastSeen.format(lastSeen),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
