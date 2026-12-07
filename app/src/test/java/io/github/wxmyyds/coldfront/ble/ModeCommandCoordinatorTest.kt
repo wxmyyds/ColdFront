@@ -1,6 +1,10 @@
 package io.github.wxmyyds.coldfront.ble
 
 import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.Mode
+import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState.ABSENT
+import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState.OFF
+import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState.ON
+import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState.UNKNOWN
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -31,6 +35,8 @@ class ModeCommandCoordinatorTest {
         var controlFresh = true
         var powerLimited = false
         val reported = mutableSetOf<Mode>()
+        val unconfirmed = mutableSetOf<Mode>()
+        val absent = mutableSetOf<Mode>()
         val unavailable = mutableSetOf<Mode>()
         val attempts = mutableListOf<Write>()
         val writes = mutableListOf<Write>()
@@ -48,7 +54,14 @@ class ModeCommandCoordinatorTest {
                 current && controlFresh &&
                     (request.mode != Mode.BOOST || !request.on || !powerLimited)
             },
-            reportedOn = { it in reported },
+            reportedState = {
+                when (it) {
+                    in absent -> ABSENT
+                    in unconfirmed -> UNKNOWN
+                    in reported -> ON
+                    else -> OFF
+                }
+            },
             write = command@{ mode, on, ticketFresh ->
                 val step = Write(mode, on)
                 attempts += step
@@ -86,6 +99,47 @@ class ModeCommandCoordinatorTest {
             assertEquals(listOf(Write(target.other, false)), commands.attempts)
             assertEquals(if (missing) emptyList() else commands.attempts, commands.writes)
         }
+    }
+
+    @Test
+    fun `opposite mode without a confirmed value must be turned OFF before enabling`() = runTest {
+        for (target in Mode.entries) for (offSucceeds in listOf(true, false)) {
+            val commands = Commands()
+            commands.unconfirmed += target.other
+            commands.afterWrite = { it.on || offSucceeds }
+
+            assertEquals(offSucceeds, commands.execute(commands.request(target, true)))
+            val off = Write(target.other, false)
+            assertEquals(if (offSucceeds) listOf(off, Write(target, true)) else listOf(off), commands.writes)
+        }
+    }
+
+    @Test
+    fun `unsupported opposite mode does not require an OFF write`() = runTest {
+        for (target in Mode.entries) {
+            val commands = Commands()
+            commands.absent += target.other
+            commands.unavailable += target.other
+
+            assertTrue(commands.execute(commands.request(target, true)))
+            assertEquals(listOf(Write(target, true)), commands.attempts)
+        }
+    }
+
+    @Test
+    fun `enabling remains visible until a superseded ON finishes in the lane`() = runTest {
+        val commands = Commands()
+        val callback = CompletableDeferred<Boolean>()
+        commands.afterWrite = { if (it.on) callback.await() else true }
+        val enabling = commands.request(Mode.SMART, true)
+        val result = async { commands.execute(enabling) }
+        runCurrent()
+        val off = commands.request(Mode.SMART, false)
+        assertTrue(commands.coordinator.isEnablingMode)
+        callback.complete(true)
+        assertFalse(result.await())
+        assertFalse(commands.coordinator.isEnablingMode)
+        assertTrue(commands.execute(off))
     }
 
     @Test
@@ -407,7 +461,7 @@ class ModeCommandCoordinatorTest {
         val writes = mutableListOf<Write>()
         val boost = coordinator.request(Mode.BOOST, true)
         val enabling = async {
-            coordinator.execute(boost, { !limited }, { false }) { mode, on, fresh ->
+            coordinator.execute(boost, { !limited }, { OFF }) { mode, on, fresh ->
                 executeFreshCommand(fresh, write = {
                     writes += Write(mode, on)
                     callback.await()
@@ -418,7 +472,7 @@ class ModeCommandCoordinatorTest {
         runCurrent()
         limited = true
         val safety = async {
-            coordinator.enforceOff(Mode.BOOST, { limited }, { false }) {
+            coordinator.enforceOff(Mode.BOOST, { limited }, { OFF }) {
                 writes += Write(Mode.BOOST, false)
                 true
             }
@@ -438,7 +492,7 @@ class ModeCommandCoordinatorTest {
         val writes = mutableListOf<Write>()
         val smart = coordinator.request(Mode.SMART, true)
         val enabling = async {
-            coordinator.execute(smart, { true }, { it == Mode.BOOST && boostOn }) { mode, on, fresh ->
+            coordinator.execute(smart, { true }, { if (it == Mode.BOOST && boostOn) ON else OFF }) { mode, on, fresh ->
                 executeFreshCommand(fresh, write = {
                     writes += Write(mode, on)
                     if (mode == Mode.BOOST) {
@@ -451,7 +505,7 @@ class ModeCommandCoordinatorTest {
         }
         runCurrent()
         val safety = async {
-            coordinator.enforceOff(Mode.BOOST, { true }, { boostOn }) {
+            coordinator.enforceOff(Mode.BOOST, { true }, { if (boostOn) ON else OFF }) {
                 writes += Write(Mode.BOOST, false)
                 true
             }

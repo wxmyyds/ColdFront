@@ -8,12 +8,25 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
+import java.io.IOException
+import kotlin.coroutines.ContinuationInterceptor
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import java.io.IOException
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private val Context.profileDataStore by preferencesDataStore(name = "cooler_profiles")
+
+// Serialize changes to the service reference across repository instances so deletion and
+// deduplication operate on the final target, including when a start needs a compensating write.
+private val serviceProfileMutations = Mutex()
 
 /** Profile mutations and their references are committed in one DataStore transaction. */
 class ProfileRepository internal constructor(private val dataStore: DataStore<Preferences>) {
@@ -51,10 +64,10 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
      * Invalid or not-yet-connected states do not access storage. Existing user settings survive;
      * active identity wins a duplicate merge, otherwise the oldest known identity is retained.
      */
-    suspend fun recordConnection(state: CoolerLiveState): CoolerProfile? {
-        if (!state.isConnected) return null
-        val type = state.deviceType ?: return null
-        val address = normalizeMacAddress(state.deviceAddress) ?: return null
+    suspend fun recordConnection(state: CoolerLiveState): CoolerProfile? = serviceProfileMutations.withLock {
+        if (!state.isConnected) return@withLock null
+        val type = state.deviceType ?: return@withLock null
+        val address = normalizeMacAddress(state.deviceAddress) ?: return@withLock null
         var recorded: CoolerProfile? = null
         dataStore.edit { prefs ->
             val document = ProfileJson.parse(prefs[KEY_PROFILES])
@@ -96,10 +109,10 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
             }
             recorded = profile
         }
-        return recorded
+        recorded
     }
 
-    suspend fun delete(id: String): CoolerProfile? {
+    suspend fun delete(id: String): CoolerProfile? = serviceProfileMutations.withLock {
         var removed: CoolerProfile? = null
         dataStore.edit { prefs ->
             val document = ProfileJson.parse(prefs[KEY_PROFILES])
@@ -111,14 +124,16 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
             if (prefs[KEY_SERVICE] == id) prefs.remove(KEY_SERVICE)
             if (prefs[KEY_DEFAULT] == id) prefs.remove(KEY_DEFAULT)
         }
-        return removed
+        removed
     }
 
     /** Read both the selected ID and the profile array from exactly one preferences snapshot. */
     suspend fun loadActiveProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_ACTIVE)
 
-    /** Missing, deleted or unsupported service targets are OFF, not an active-profile fallback. */
-    suspend fun loadServiceProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_SERVICE)
+    /** Missing or deleted service targets are OFF. Wait for any in-flight start to settle. */
+    suspend fun loadServiceProfile(): CoolerProfile? = serviceProfileMutations.withLock {
+        referencedProfile(dataStore.data.first(), KEY_SERVICE)
+    }
 
     /** Missing, deleted or unsupported startup targets are OFF, not a last-connected fallback. */
     suspend fun loadDefaultProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_DEFAULT)
@@ -141,21 +156,49 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
         }
     }
 
-    /**
-     * Validate and persist desired service intent atomically. Disabling remains possible even if
-     * the profile JSON is corrupt: clearing this independent key never overwrites that document.
-     */
-    suspend fun setServiceProfile(id: String?) {
-        dataStore.edit { prefs ->
+    /** A stale start leaves the previous service target intact. Clearing does not parse profiles. */
+    suspend fun setServiceProfile(id: String?, isCurrent: () -> Boolean = { true }): CoolerProfile? =
+        serviceProfileMutations.withLock {
+            if (!isCurrent()) return@withLock null
             if (id == null) {
-                prefs.remove(KEY_SERVICE)
-            } else {
-                val profiles = ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-                if (profiles.none { it.id == id }) {
-                    throw IOException("Service profile does not exist or is unsupported: $id")
-                }
-                prefs[KEY_SERVICE] = id
+                dataStore.edit { it.remove(KEY_SERVICE) }
+                return@withLock null
             }
+
+            val requester = currentCoroutineContext()
+            val dispatcher = requester[ContinuationInterceptor] ?: EmptyCoroutineContext
+            // Wait for the commit outcome even if the service is destroyed while DataStore writes.
+            withContext(NonCancellable) {
+                var previousId: String? = null
+                var profile: CoolerProfile? = null
+                dataStore.edit { prefs ->
+                    // ConnectionRequests is Main-confined. Check on the caller's dispatcher
+                    // after any wait for DataStore to invoke this transform.
+                    if (!withContext(dispatcher) { requester.isActive && isCurrent() }) return@edit
+                    profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
+                        it.id == id && it.deviceType.supportsAutoMode
+                    } ?: throw IOException("Service profile does not exist or is unsupported: $id")
+                    previousId = prefs[KEY_SERVICE]
+                    prefs[KEY_SERVICE] = id
+                }
+                if (profile != null && (!requester.isActive || !isCurrent())) {
+                    if (previousId != id) undoServiceProfileWrite(id, previousId)
+                    profile = null
+                }
+                requester.ensureActive()
+                profile
+            }
+        }
+
+    private suspend fun undoServiceProfileWrite(id: String, previousId: String?) {
+        try {
+            dataStore.edit { prefs ->
+                if (prefs[KEY_SERVICE] != id) return@edit
+                if (previousId == null) prefs.remove(KEY_SERVICE)
+                else prefs[KEY_SERVICE] = previousId
+            }
+        } catch (cause: IOException) {
+            throw IOException("Cannot undo superseded service profile: $id", cause)
         }
     }
 

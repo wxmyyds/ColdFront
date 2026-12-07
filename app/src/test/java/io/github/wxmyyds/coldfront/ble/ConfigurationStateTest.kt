@@ -104,6 +104,13 @@ class ConfigurationStateTest {
     }
 
     @Test
+    fun `power limit is rechecked when Smart relinquishes fan control`() {
+        val automatic = connected.copy(fanLimit = 6, smartOn = true)
+        assertTrue(powerLimitNeedsEnforcement(automatic, automatic.copy(smartOn = false)))
+        assertFalse(powerLimitNeedsEnforcement(automatic, automatic.copy(smartOn = false, fanLimit = 8)))
+    }
+
+    @Test
     fun `unlimited and non 8 pro devices never request limit enforcement`() {
         assertFalse(powerLimitNeedsEnforcement(connected, connected.copy(fanLimit = 8)))
         assertFalse(powerLimitNeedsEnforcement(connected, connected.copy(fanLimit = null)))

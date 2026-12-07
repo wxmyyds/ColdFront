@@ -115,9 +115,10 @@ internal class GattOperationQueue(
         isCurrent: () -> Boolean,
         poisonOnTimeout: Boolean = true,
         quarantineOnTimeout: Boolean = true,
+        canStart: () -> Boolean = { true },
         start: () -> Boolean,
     ): Result = mutex.withLock {
-        if (!isCurrent()) return@withLock Result(false)
+        if (!isCurrent() || !canStart()) return@withLock Result(false)
         val disposition = timeoutDisposition(owner, target, kind)
         if (disposition != null) {
             if (disposition == TimeoutDisposition.DRAINABLE) {
@@ -138,7 +139,7 @@ internal class GattOperationQueue(
         withContext(NonCancellable) {
             var result = Result(false)
             for (attempt in 0..1) {
-                if (!isCurrent()) return@withContext Result(false)
+                if (!isCurrent() || (attempt > 0 && !canStart())) return@withContext Result(false)
                 val operation = Pending(owner, target, kind)
                 check(pending == null)
                 pending = operation

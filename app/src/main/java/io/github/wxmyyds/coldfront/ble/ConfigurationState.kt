@@ -42,6 +42,6 @@ private val powerLimitConfiguration = setOf(
 internal fun powerLimitNeedsEnforcement(previous: CoolerLiveState, current: CoolerLiveState): Boolean =
     current.isConnected && current.powerLimited && (
         previous.fanLimit != current.fanLimit || !previous.isConnected ||
-            (!previous.boostOn && current.boostOn) ||
+            (!previous.boostOn && current.boostOn) || (previous.smartOn && !current.smartOn) ||
             (current.confirmedConfiguration - previous.confirmedConfiguration).any { it in powerLimitConfiguration }
         )

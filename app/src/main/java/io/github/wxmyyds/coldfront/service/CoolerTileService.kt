@@ -68,7 +68,7 @@ class CoolerTileService : TileService() {
                         showUnavailable()
                         return@launch
                     }
-                    CoolerService.startForProfile(this@CoolerTileService, profile)
+                    CoolerService.startAuto(this@CoolerTileService, AutoStartRequest(profile.id, requestVersion))
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -25,6 +25,7 @@ import io.github.wxmyyds.coldfront.ui.i18n.AppStrings
 import io.github.wxmyyds.coldfront.ui.i18n.stringsFor
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,12 +51,18 @@ class CoolerService : Service() {
         private const val EXTRA_CONTROL_ADDRESS = "control_address"
         private const val EXTRA_CONTROL_SESSION = "control_session"
         private const val EXTRA_PROFILE_ID = "profile_id"
+        private const val EXTRA_CONNECTION_REQUEST_VERSION = "connection_request_version"
+        private const val EXTRA_AUTO_START_PROCESS = "auto_start_process"
         private const val ACTION_VALIDATE_TARGET = "io.github.wxmyyds.coldfront.VALIDATE_TARGET"
+        // Connection request versions restart from zero with the process.
+        private val autoStartProcess = UUID.randomUUID().toString()
 
-        fun startForProfile(context: Context, profile: CoolerProfile) {
+        internal fun startAuto(context: Context, request: AutoStartRequest) {
             start(context, Intent(context, CoolerService::class.java).apply {
                 action = ACTION_START_AUTO
-                putExtra(EXTRA_PROFILE_ID, profile.id)
+                putExtra(EXTRA_PROFILE_ID, request.profileId)
+                putExtra(EXTRA_CONNECTION_REQUEST_VERSION, request.connectionRequestVersion)
+                putExtra(EXTRA_AUTO_START_PROCESS, autoStartProcess)
             })
         }
 
@@ -141,18 +148,17 @@ class CoolerService : Service() {
     }
 
     private suspend fun handleCommand(intent: Intent?) {
-        val requestVersion = ble.connectionRequests.version
         when (intent?.action) {
             ACTION_START_AUTO -> {
-                val id = intent.getStringExtra(EXTRA_PROFILE_ID) ?: run { stopSelfSafely(); return }
-                profiles.setServiceProfile(id)
-                val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                if (!profile.deviceType.supportsAutoMode) {
-                    profiles.setServiceProfile(null)
-                    stopSelfSafely()
-                    return
+                val profile = try {
+                    intent.autoStartRequest()?.persistIfCurrent(profiles, ble.connectionRequests)
+                } catch (e: IOException) {
+                    Log.e(TAG, "Cannot persist auto start", e)
+                    null
                 }
-                activate(profile, requestVersion)
+                // The final version check and activation run on Main without a suspension between them.
+                if (profile != null) activate(profile)
+                else if (target == null) stopSelfSafely()
             }
             ACTION_STOP, ACTION_SWITCH_TO_MANUAL -> {
                 val controlTarget = if (intent.hasExtra(EXTRA_CONTROL_SESSION)) {
@@ -188,8 +194,10 @@ class CoolerService : Service() {
             }
             ACTION_RECONNECT, null -> {
                 // START_STICKY may deliver a null Intent. Recover only an explicitly saved target.
+                val requestVersion = ble.connectionRequests.version
                 val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                activate(profile, requestVersion)
+                if (ble.connectionRequests.isCurrent(requestVersion)) activate(profile)
+                else if (target == null) stopSelfSafely()
             }
             ACTION_VALIDATE_TARGET -> {
                 // A flow emission can be stale by the time this command runs; read storage again.
@@ -199,14 +207,15 @@ class CoolerService : Service() {
         }
     }
 
-    private fun activate(profile: CoolerProfile, requestVersion: Long) {
-        // A user may connect or disconnect while service storage is suspended. Keep that newer
-        // intent even if its session has already failed by the time the profile read completes.
-        if (!ble.connectionRequests.isCurrent(requestVersion)) {
-            Log.d(TAG, "Ignoring service activation superseded during profile access")
-            if (target == null) stopSelfSafely()
-            return
-        }
+    private fun Intent.autoStartRequest(): AutoStartRequest? {
+        if (getStringExtra(EXTRA_AUTO_START_PROCESS) != autoStartProcess ||
+            !hasExtra(EXTRA_CONNECTION_REQUEST_VERSION)
+        ) return null
+        val id = getStringExtra(EXTRA_PROFILE_ID) ?: return null
+        return AutoStartRequest(id, getLongExtra(EXTRA_CONNECTION_REQUEST_VERSION, Long.MIN_VALUE))
+    }
+
+    private fun activate(profile: CoolerProfile) {
         // Clear stale UI link-loss state so it cannot resume a second session after the service connects.
         ble.clearLinkLoss()
         stopping = false
