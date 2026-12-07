@@ -2,14 +2,11 @@ package io.github.wxmyyds.coldfront.ui.theme
 
 import io.github.wxmyyds.coldfront.data.PaletteStyles
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.colorResource
 
 /**
@@ -39,76 +36,12 @@ fun RedmagicCoolerTheme(
         // 页面底色使用 surfaceContainer；SPEC_2025 会把 background 重映射到 surface。
         pageLayerScheme(colorSchemeFromSeed(dynamicSeed ?: BrandSeed, darkTheme, palette))
     }
-    val motionScheme = MotionScheme.expressive()
+    val motionScheme = remember { MotionScheme.expressive() }
     MaterialExpressiveTheme(
-        // 切换深浅模式或动态取色时，主题角色色会平滑过渡，避免颜色瞬间跳变。
-        colorScheme = animateColorScheme(colorScheme, motionScheme),
+        colorScheme = colorScheme,
         motionScheme = motionScheme,
         typography = AppTypography,
         shapes = AppShapes,
         content = content,
-    )
-}
-
-/** Animate role values only; keep the existing theme transition and role semantics. */
-@Composable
-private fun animateColorScheme(target: ColorScheme, motionScheme: MotionScheme): ColorScheme {
-    @Composable
-    fun animated(color: Color): Color =
-        animateColorAsState(
-            color,
-            motionScheme.defaultEffectsSpec<Color>(),
-            label = "themeColor",
-        ).value
-
-    return target.copy(
-        primary = animated(target.primary),
-        onPrimary = animated(target.onPrimary),
-        primaryContainer = animated(target.primaryContainer),
-        onPrimaryContainer = animated(target.onPrimaryContainer),
-        inversePrimary = animated(target.inversePrimary),
-        secondary = animated(target.secondary),
-        onSecondary = animated(target.onSecondary),
-        secondaryContainer = animated(target.secondaryContainer),
-        onSecondaryContainer = animated(target.onSecondaryContainer),
-        tertiary = animated(target.tertiary),
-        onTertiary = animated(target.onTertiary),
-        tertiaryContainer = animated(target.tertiaryContainer),
-        onTertiaryContainer = animated(target.onTertiaryContainer),
-        background = animated(target.background),
-        onBackground = animated(target.onBackground),
-        surface = animated(target.surface),
-        onSurface = animated(target.onSurface),
-        surfaceVariant = animated(target.surfaceVariant),
-        onSurfaceVariant = animated(target.onSurfaceVariant),
-        surfaceTint = animated(target.surfaceTint),
-        inverseSurface = animated(target.inverseSurface),
-        inverseOnSurface = animated(target.inverseOnSurface),
-        error = animated(target.error),
-        onError = animated(target.onError),
-        errorContainer = animated(target.errorContainer),
-        onErrorContainer = animated(target.onErrorContainer),
-        outline = animated(target.outline),
-        outlineVariant = animated(target.outlineVariant),
-        scrim = animated(target.scrim),
-        surfaceBright = animated(target.surfaceBright),
-        surfaceDim = animated(target.surfaceDim),
-        surfaceContainer = animated(target.surfaceContainer),
-        surfaceContainerHigh = animated(target.surfaceContainerHigh),
-        surfaceContainerHighest = animated(target.surfaceContainerHighest),
-        surfaceContainerLow = animated(target.surfaceContainerLow),
-        surfaceContainerLowest = animated(target.surfaceContainerLowest),
-        primaryFixed = animated(target.primaryFixed),
-        primaryFixedDim = animated(target.primaryFixedDim),
-        onPrimaryFixed = animated(target.onPrimaryFixed),
-        onPrimaryFixedVariant = animated(target.onPrimaryFixedVariant),
-        secondaryFixed = animated(target.secondaryFixed),
-        secondaryFixedDim = animated(target.secondaryFixedDim),
-        onSecondaryFixed = animated(target.onSecondaryFixed),
-        onSecondaryFixedVariant = animated(target.onSecondaryFixedVariant),
-        tertiaryFixed = animated(target.tertiaryFixed),
-        tertiaryFixedDim = animated(target.tertiaryFixedDim),
-        onTertiaryFixed = animated(target.onTertiaryFixed),
-        onTertiaryFixedVariant = animated(target.onTertiaryFixedVariant),
     )
 }

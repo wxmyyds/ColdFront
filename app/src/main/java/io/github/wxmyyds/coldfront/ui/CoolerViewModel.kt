@@ -50,6 +50,8 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, connectionNavigationKey(liveState.value))
     internal val savedDeviceConnection = liveState.map(::savedDeviceConnection)
         .stateIn(viewModelScope, SharingStarted.Eagerly, savedDeviceConnection(liveState.value))
+    internal val rgbDeviceState = liveState.map { it.rgbDeviceState() }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, liveState.value.rgbDeviceState())
     val rgbWriteState = ble.rgbWriteState
     val discoveredDevices = ble.discoveredDevices
     val rawDevices = ble.rawDevices

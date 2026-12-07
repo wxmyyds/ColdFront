@@ -1,10 +1,25 @@
 package io.github.wxmyyds.coldfront.ui
 
+import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.LightEffect
 import io.github.wxmyyds.coldfront.domain.RGBConfig
 import io.github.wxmyyds.coldfront.domain.RgbWriteState
 import io.github.wxmyyds.coldfront.domain.RgbWriteStatus
+
+/** Device fields needed by the RGB tab. Temperature, fan speed and RSSI are independent. */
+internal data class RgbDeviceState(
+    val deviceAddress: String?,
+    val connectionSessionId: Long,
+    val isConnected: Boolean,
+    val deviceType: CoolerDeviceType?,
+    val rgb: RGBConfig?,
+    val rgbRevision: Long,
+)
+
+internal fun CoolerLiveState.rgbDeviceState() = RgbDeviceState(
+    deviceAddress, connectionSessionId, isConnected, deviceType, rgb, rgbRevision,
+)
 
 /** Device state and the unsent draft stay separate. Only a matching write can clear the dirty flag. */
 internal data class RgbEditorState(
@@ -34,7 +49,7 @@ internal data class RgbEditorState(
         connected && it.requestId == submittedRequestId && it.config == config
     }
 
-    fun receive(device: CoolerLiveState, write: RgbWriteState?): RgbEditorState {
+    fun receive(device: RgbDeviceState, write: RgbWriteState?): RgbEditorState {
         // Check the saved connection identity as well as the values used as remember inputs:
         // navigation restoration may bring back a draft from another connection without exposing intermediate states.
         if (address != device.deviceAddress || sessionId != device.connectionSessionId ||
@@ -63,7 +78,7 @@ internal data class RgbEditorState(
     }
 
     companion object {
-        fun fromDevice(device: CoolerLiveState) = RgbEditorState(
+        fun fromDevice(device: RgbDeviceState) = RgbEditorState(
             address = device.deviceAddress,
             sessionId = device.connectionSessionId,
             connected = device.isConnected,

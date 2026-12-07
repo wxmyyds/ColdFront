@@ -6,7 +6,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -53,9 +52,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -83,13 +85,14 @@ private val PreviewLedOff = Color(0xFF101418)
 private val FullColorBreathPalette = listOf(
     Color.Red, Color.Yellow, Color.Green, Color.Cyan, Color.Blue, Color.Magenta,
 )
+private val RainbowPalette = List(7) { index -> Color.hsv((index % 6) * 60f, 0.9f, 1f) }
 
 /** RGB 灯效页：初始配置来自设备回读；选择灯效后立即下发。颜色通过预设或 RGB 滑条编辑为草稿，再显式应用。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun RGBControlScreen(vm: CoolerViewModel, isPageActive: Boolean, onConnect: () -> Unit = {}) {
     val strings = LocalStrings.current
-    val state by vm.liveState.collectAsStateWithLifecycle()
+    val state by vm.rgbDeviceState.collectAsStateWithLifecycle()
     val writeState by vm.rgbWriteState.collectAsStateWithLifecycle()
     var resumed by remember(vm) { mutableStateOf(false) }
     LifecycleResumeEffect(vm) {
@@ -354,47 +357,40 @@ private fun LightPreview(
         )
     } else null
 
-    Canvas(modifier = modifier.clip(MaterialTheme.shapes.large)) {
+    Spacer(modifier.clip(MaterialTheme.shapes.large).drawWithCache {
+        if (size.width <= 0f || size.height <= 0f) return@drawWithCache onDrawBehind {}
         when (effect) {
-            LightEffect.OFF -> drawRect(PreviewLedOff)
+            LightEffect.OFF -> onDrawBehind { drawRect(PreviewLedOff) }
             LightEffect.COLORFUL -> {
-                // 彩虹流动渐变
-                val phase = hueShift?.value ?: 0f
-                val colors = List(8) { index ->
-                    Color.hsv(((index / 8f + phase) % 1f) * 360f, 0.9f, 1f)
+                // Scroll a repeating shader instead of constructing a new gradient each frame.
+                val cycleWidth = size.width * (8f / 7f)
+                val rainbow = Brush.horizontalGradient(RainbowPalette, endX = cycleWidth, tileMode = TileMode.Repeated)
+                onDrawBehind {
+                    val shift = (hueShift?.value ?: 0f) * cycleWidth
+                    translate(left = -shift) { drawRect(rainbow, topLeft = Offset(shift, 0f), size = size) }
                 }
-                drawRect(Brush.horizontalGradient(colors))
             }
             LightEffect.BREATH_FULLCOLOR -> {
-                drawRect(Brush.horizontalGradient(FullColorBreathPalette), alpha = breathAlpha?.value ?: 1f)
+                val rainbow = Brush.horizontalGradient(FullColorBreathPalette)
+                onDrawBehind { drawRect(rainbow, alpha = breathAlpha?.value ?: 1f) }
             }
-            LightEffect.BREATH_SINGLE -> {
-                val alpha = breathAlpha?.value ?: 1f
-                drawRect(PreviewLedOff)
-                drawRect(color.copy(alpha = alpha))
-                glow(color, alpha)
-            }
-            LightEffect.ALWAYS_BRIGHT -> {
-                drawRect(color.copy(alpha = 0.2f))
-                drawRect(color)
-                glow(color, 1f)
+            LightEffect.BREATH_SINGLE, LightEffect.ALWAYS_BRIGHT -> {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = size.minDimension * 0.7f
+                val glow = Brush.radialGradient(
+                    colors = listOf(color.copy(alpha = 0.9f), color.copy(alpha = 0f)),
+                    center = center,
+                    radius = radius,
+                )
+                onDrawBehind {
+                    val alpha = breathAlpha?.value ?: 1f
+                    if (effect == LightEffect.BREATH_SINGLE) drawRect(PreviewLedOff)
+                    drawRect(color, alpha = alpha)
+                    drawCircle(brush = glow, radius = radius, center = center, alpha = alpha * alpha)
+                }
             }
         }
-    }
-}
-
-/** 中心光晕(LED 灯珠观感) */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.glow(color: Color, alpha: Float) {
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(color.copy(alpha = 0.9f * alpha), color.copy(alpha = 0.0f)),
-            center = Offset(size.width / 2f, size.height / 2f),
-            radius = size.minDimension * 0.7f,
-        ),
-        radius = size.minDimension * 0.7f,
-        center = Offset(size.width / 2f, size.height / 2f),
-        alpha = alpha,
-    )
+    })
 }
 
 // ───────────────────────── 灯效选择 ─────────────────────────

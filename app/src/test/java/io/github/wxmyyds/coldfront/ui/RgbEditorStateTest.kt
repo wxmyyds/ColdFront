@@ -29,13 +29,23 @@ class RgbEditorStateTest {
         rgb: RGBConfig? = RGBConfig(LightEffect.BREATH_SINGLE, 255, 0, 0),
         connected: Boolean = true,
         revision: Long = 0L,
-    ): CoolerLiveState = CoolerLiveState(
-        connection = if (connected) ConnectionState.CONNECTED else ConnectionState.DISCONNECTED,
+    ): RgbDeviceState = RgbDeviceState(
+        isConnected = connected,
+        deviceType = null,
         deviceAddress = addr,
         connectionSessionId = sessionId,
         rgb = rgb,
         rgbRevision = revision,
     )
+
+    @Test
+    fun `editor device snapshot ignores unrelated telemetry but preserves revision and session`() {
+        val live = CoolerLiveState(connection = ConnectionState.CONNECTED, rgb = device().rgb)
+        val snapshot = live.rgbDeviceState()
+        assertEquals(snapshot, live.copy(temperatureC = 23.0f, rssi = -50).rgbDeviceState())
+        assertEquals(1L, live.copy(rgbRevision = 1L).rgbDeviceState().rgbRevision)
+        assertEquals(7L, live.copy(connectionSessionId = 7L).rgbDeviceState().connectionSessionId)
+    }
 
     @Test
     fun `submit marks writing and explicit request id`() {
