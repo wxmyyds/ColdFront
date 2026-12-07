@@ -168,26 +168,31 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
             val requester = currentCoroutineContext()
             val dispatcher = requester[ContinuationInterceptor] ?: EmptyCoroutineContext
             // Wait for the commit outcome even if the service is destroyed while DataStore writes.
-            withContext(NonCancellable) {
-                var previousId: String? = null
-                var profile: CoolerProfile? = null
-                dataStore.edit { prefs ->
-                    // ConnectionRequests is Main-confined. Check on the caller's dispatcher
-                    // after any wait for DataStore to invoke this transform.
-                    if (!withContext(dispatcher) { requester.isActive && isCurrent() }) return@edit
-                    profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
-                        it.id == id && it.deviceType.supportsAutoMode
-                    } ?: throw IOException("Service profile does not exist or is unsupported: $id")
-                    previousId = prefs[KEY_SERVICE]
-                    prefs[KEY_SERVICE] = id
+            // Carry failures as values across this coroutine boundary to preserve the original exception.
+            val outcome = withContext(NonCancellable) {
+                runCatching {
+                    var previousId: String? = null
+                    var profile: CoolerProfile? = null
+                    dataStore.edit { prefs ->
+                        // ConnectionRequests is Main-confined. Check on the caller's dispatcher
+                        // after any wait for DataStore to invoke this transform.
+                        if (!withContext(dispatcher) { requester.isActive && isCurrent() }) return@edit
+                        profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
+                            it.id == id && it.deviceType.supportsAutoMode
+                        } ?: throw IOException("Service profile does not exist or is unsupported: $id")
+                        previousId = prefs[KEY_SERVICE]
+                        prefs[KEY_SERVICE] = id
+                    }
+                    if (profile != null && (!requester.isActive || !isCurrent())) {
+                        if (previousId != id) undoServiceProfileWrite(id, previousId)
+                        profile = null
+                    }
+                    profile
                 }
-                if (profile != null && (!requester.isActive || !isCurrent())) {
-                    if (previousId != id) undoServiceProfileWrite(id, previousId)
-                    profile = null
-                }
-                requester.ensureActive()
-                profile
             }
+            val profile = outcome.getOrThrow()
+            requester.ensureActive()
+            profile
         }
 
     private suspend fun undoServiceProfileWrite(id: String, previousId: String?) {
