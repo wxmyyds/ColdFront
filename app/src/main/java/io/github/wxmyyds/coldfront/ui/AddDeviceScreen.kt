@@ -1,7 +1,11 @@
 package io.github.wxmyyds.coldfront.ui
 
 import androidx.core.net.toUri
+import android.bluetooth.BluetoothAdapter
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
@@ -53,6 +57,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
@@ -126,11 +131,20 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     ) { vm.refreshBluetoothState() }
 
     // 设置或权限页面可能暂停当前组合，但不会移除它。
-    LifecycleResumeEffect(vm) {
+    LifecycleResumeEffect(vm, context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) vm.refreshBluetoothState()
+            }
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
+        )
         vm.refreshBluetoothState()
         // 即使暂停后在重组前就恢复，也会重新应用扫描请求。
         resumeSession = Any()
         onPauseOrDispose {
+            context.unregisterReceiver(receiver)
             resumeSession = null
             browseScan.reconcile(null)
         }

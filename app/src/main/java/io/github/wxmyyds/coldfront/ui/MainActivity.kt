@@ -1,19 +1,18 @@
 package io.github.wxmyyds.coldfront.ui
 
 import android.Manifest
-import android.bluetooth.BluetoothAdapter
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawn
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -61,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.withResumed
 import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.ble.BlePermissionManager
 import io.github.wxmyyds.coldfront.data.AppSettings
@@ -74,6 +74,7 @@ import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.ui.i18n.rememberStrings
 import io.github.wxmyyds.coldfront.ui.theme.RedmagicCoolerTheme
+import io.github.wxmyyds.coldfront.ui.theme.rememberAppTheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -117,16 +118,16 @@ class MainActivity : ComponentActivity() {
             "dark" -> true
             else -> androidx.compose.foundation.isSystemInDarkTheme()
         }
-        CompositionLocalProvider(
-            LocalStrings provides strings,
-        ) {
-            RedmagicCoolerTheme(
-                darkTheme = dark,
-                dynamicColor = settings.dynamicColor,
-                palette = settings.palette,
-            ) {
-                SystemBarAppearance(dark)
-                PermissionAndBluetoothEffects(vm)
+        val theme by rememberAppTheme(dark, settings.dynamicColor, settings.palette)
+        val readyTheme = theme
+        if (readyTheme == null) {
+            StartupPlaceholder()
+            return
+        }
+        CompositionLocalProvider(LocalStrings provides strings) {
+            RedmagicCoolerTheme(readyTheme) {
+                SystemBarAppearance(readyTheme.dark)
+                StartupActions(vm)
                 AppNav(vm, settings)
                 ReportDrawn()
             }
@@ -158,42 +159,39 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun PermissionAndBluetoothEffects(vm: CoolerViewModel) {
-        val context = LocalContext.current
-
-        // 申请扫描 + 通知权限
-        val perms = remember {
-            buildList {
-                addAll(BlePermissionManager.scanPermissionsToRequest().toList())
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-            }.toTypedArray()
+    private fun StartupActions(vm: CoolerViewModel) {
+        var drawn by remember { mutableStateOf(false) }
+        var requested by rememberSaveable { mutableStateOf(false) }
+        var resolved by rememberSaveable { mutableStateOf(false) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            resolved = true
         }
-        val launcher = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
-        ) { vm.refreshBluetoothState() }
-        LaunchedEffect(Unit) { launcher.launch(perms) }
-
-        // 蓝牙开关状态广播
-        DisposableEffect(context, vm) {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(c: Context?, i: Intent?) {
-                    // 广播只触发刷新，适配器状态由系统 API 查询。
-                    if (i?.action == BluetoothAdapter.ACTION_STATE_CHANGED) {
-                        vm.refreshBluetoothState()
+        DisposableEffect(fullyDrawnReporter) {
+            val callback: () -> Unit = { drawn = true }
+            fullyDrawnReporter.addOnReportDrawnListener(callback)
+            onDispose { fullyDrawnReporter.removeOnReportDrawnListener(callback) }
+        }
+        LaunchedEffect(drawn, resolved) {
+            if (!drawn) return@LaunchedEffect
+            lifecycle.withResumed {
+                if (resolved) {
+                    vm.connectStartupDefault()
+                } else if (!requested) {
+                    val permissions = buildList {
+                        addAll(BlePermissionManager.scanPermissionsToRequest().toList())
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    if (permissions.all { ContextCompat.checkSelfPermission(this@MainActivity, it) == PackageManager.PERMISSION_GRANTED }) {
+                        resolved = true
+                    } else {
+                        requested = true
+                        // Request location permissions together, including when upgrading coarse to fine.
+                        launcher.launch(permissions)
                     }
                 }
             }
-            val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                // 广播可能来自系统 UID 之外的特权进程，因此使用 exported receiver。
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                context.registerReceiver(receiver, filter)
-            }
-            onDispose { runCatching { context.unregisterReceiver(receiver) } }
         }
     }
 }

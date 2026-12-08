@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 /** UI 状态桥接；传输生命周期和成功连接记录由各自的所有者管理。 */
 class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     private val ble = BleManagerHolder.acquire(app, this)
+    private val startupRequestVersion = ble.connectionRequests.version
+    private var startupAttempted = false
     private val profileRepo = ProfileRepository(app)
     private val settingsRepo = SettingsRepository(app)
     private val storageErrors = Channel<Unit>(Channel.CONFLATED)
@@ -48,10 +50,14 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     val liveState = ble.state
     internal val navigationKey = liveState.navigationKeys()
         .stateIn(viewModelScope, SharingStarted.Eagerly, connectionNavigationKey(liveState.value))
-    internal val savedDeviceConnection = liveState.map(::savedDeviceConnection)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, savedDeviceConnection(liveState.value))
-    internal val rgbDeviceState = liveState.map { it.rgbDeviceState() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, liveState.value.rgbDeviceState())
+    internal val savedDeviceConnection by lazy(LazyThreadSafetyMode.NONE) {
+        liveState.map(::savedDeviceConnection)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, savedDeviceConnection(liveState.value))
+    }
+    internal val rgbDeviceState by lazy(LazyThreadSafetyMode.NONE) {
+        liveState.map { it.rgbDeviceState() }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, liveState.value.rgbDeviceState())
+    }
     val rgbWriteState = ble.rgbWriteState
     val discoveredDevices = ble.discoveredDevices
     val rawDevices = ble.rawDevices
@@ -62,8 +68,10 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
         storageStateIn(viewModelScope, initial, ::reportStorageError)
 
     // null 表示还无法确定启动默认设备。列表有独立的就绪标记，随整个快照一起发布。
-    val profileSnapshot: StateFlow<ProfileSnapshot?> = profileRepo.observeProfileSnapshot(::reportStorageError)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val profileSnapshot: StateFlow<ProfileSnapshot?> by lazy(LazyThreadSafetyMode.NONE) {
+        profileRepo.observeProfileSnapshot(::reportStorageError)
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }
     private val backgroundResume = BackgroundResume(
         lifecycle = ProcessLifecycleOwner.get().lifecycle,
         scope = viewModelScope,
@@ -74,9 +82,11 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     // null 表示尚未成功读盘；设置值和加载状态一起更新。
     val settings: StateFlow<AppSettings?> = settingsRepo.settings.uiState<AppSettings?>(null)
 
-    init {
-        backgroundResume.attach()
-        val startupRequestVersion = ble.connectionRequests.version
+    /** Called once the activity has drawn and any startup permission request has finished. */
+    internal fun connectStartupDefault() {
+        if (startupAttempted) return
+        startupAttempted = true
+        if (!ble.connectionRequests.isCurrent(startupRequestVersion) || ble.hasRunningSession()) return
         viewModelScope.launch {
             // Read once, and abandon startup if any newer connection/disconnect intent arrived.
             // A manual attempt that has already failed still supersedes this older request.
@@ -90,6 +100,10 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
             val target = startupConnectTarget(profile, ble.hasRunningSession()) ?: return@launch
             ble.connectByAddress(target.macAddress, target.deviceType)
         }
+    }
+
+    init {
+        backgroundResume.attach()
         viewModelScope.launch {
             liveState.filter { it.isConnected }
                 .distinctUntilChangedBy { it.connectionSessionId }

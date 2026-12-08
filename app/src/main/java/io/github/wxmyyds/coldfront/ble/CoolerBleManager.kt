@@ -76,8 +76,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     // The scope survives release so the manager can be reused; release resets transport and state.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
-    private val bluetoothAdapter: BluetoothAdapter? =
+    private val bluetoothAdapter by lazy(LazyThreadSafetyMode.NONE) {
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    }
 
     private class Session(val id: Long, address: String, scope: CoroutineScope) {
         val startedAtMs = SystemClock.elapsedRealtime()
