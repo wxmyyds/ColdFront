@@ -58,10 +58,7 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
     private fun paletteOrDefault(value: String?): String =
         if (PaletteStyles.isValid(value)) requireNotNull(value) else PaletteStyles.DEFAULT
 
-    private fun languageOrDefault(value: String?): String = when (value) {
-        "system", "zh", "en" -> value
-        else -> "system"
-    }
+    private fun languageOrDefault(value: String?): String = AppLanguage.fromSetting(value).code
 
     companion object {
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")

@@ -3,15 +3,14 @@ package io.github.wxmyyds.coldfront.ui.i18n
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalConfiguration
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import java.util.Locale
 
 /**
- * 这里集中维护中文和英文文案，默认按系统语言切换。
+ * 这里集中维护应用文案，默认按系统语言切换。
  * 字符串直接写在 Kotlin 中，不使用 strings.xml。
  */
 interface AppStrings {
-    /** 当前文案是否中文(灯效等枚举名本地化用) */
-    val langIsZh: Boolean
     val appName: String
 
     // —— 通用 ——
@@ -64,6 +63,7 @@ interface AppStrings {
     val settingsGroupOther: String
     val settingsDynamicColor: String
     val settingsDynamicColorDesc: String
+    val settingsDynamicColorRequiresS: String
     val settingsThemeMode: String
     val settingsPalette: String
     val settingsPaletteTonalSpot: String
@@ -163,6 +163,19 @@ interface AppStrings {
     val rgbCustomColor: String
     val rgbNotSupported: String
     val rgbSyncing: String
+    val rgbEffectColorful: String
+    val rgbEffectBreathing: String
+    val rgbEffectAlwaysOn: String
+    val rgbEffectOff: String
+    val presetWhite: String
+    val presetRed: String
+    val presetOrange: String
+    val presetYellow: String
+    val presetGreen: String
+    val presetCyan: String
+    val presetBlue: String
+    val presetPurple: String
+    val presetPink: String
 
     // —— 自动模式/服务 ——
     val serviceChannelName: String
@@ -178,7 +191,6 @@ interface AppStrings {
 }
 
 object ZhStrings : AppStrings {
-    override val langIsZh = true
     override val appName = "ColdFront"
     override val cancel = "取消"
     override val delete = "删除"
@@ -225,6 +237,7 @@ object ZhStrings : AppStrings {
     override val settingsGroupOther = "其他"
     override val settingsDynamicColor = "动态取色"
     override val settingsDynamicColorDesc = "跟随系统壁纸配色"
+    override val settingsDynamicColorRequiresS = "需要 Android 12 或更高版本"
     override val settingsThemeMode = "主题模式"
     override val settingsPalette = "调色板"
     override val settingsPaletteTonalSpot = "Tonal Spot"
@@ -319,6 +332,19 @@ object ZhStrings : AppStrings {
     override val rgbWriteFailed = "发送失败，点击重试"
     override val rgbNotSupported = "该设备不支持 RGB"
     override val rgbSyncing = "正在读取设备当前灯效…"
+    override val rgbEffectColorful = "炫彩"
+    override val rgbEffectBreathing = "呼吸"
+    override val rgbEffectAlwaysOn = "常亮"
+    override val rgbEffectOff = "关闭"
+    override val presetWhite = "白"
+    override val presetRed = "红"
+    override val presetOrange = "橙"
+    override val presetYellow = "黄"
+    override val presetGreen = "绿"
+    override val presetCyan = "青"
+    override val presetBlue = "蓝"
+    override val presetPurple = "紫"
+    override val presetPink = "粉"
 
     override val serviceChannelName = "散热器服务"
     override val serviceChannelDesc = "散热器自动模式与状态通知"
@@ -332,7 +358,6 @@ object ZhStrings : AppStrings {
 }
 
 object EnStrings : AppStrings {
-    override val langIsZh = false
     override val appName = "ColdFront"
     override val cancel = "Cancel"
     override val delete = "Delete"
@@ -379,6 +404,7 @@ object EnStrings : AppStrings {
     override val settingsGroupOther = "Other"
     override val settingsDynamicColor = "Dynamic color"
     override val settingsDynamicColorDesc = "Follow system wallpaper"
+    override val settingsDynamicColorRequiresS = "Requires Android 12 or later"
     override val settingsThemeMode = "Theme mode"
     override val settingsPalette = "Palette"
     override val settingsPaletteTonalSpot = "Tonal Spot"
@@ -473,6 +499,19 @@ object EnStrings : AppStrings {
     override val rgbWriteFailed = "Send failed — tap to retry"
     override val rgbNotSupported = "This device does not support RGB"
     override val rgbSyncing = "Reading the cooler's current lighting…"
+    override val rgbEffectColorful = "Colorful"
+    override val rgbEffectBreathing = "Breathing"
+    override val rgbEffectAlwaysOn = "Always On"
+    override val rgbEffectOff = "Off"
+    override val presetWhite = "White"
+    override val presetRed = "Red"
+    override val presetOrange = "Orange"
+    override val presetYellow = "Yellow"
+    override val presetGreen = "Green"
+    override val presetCyan = "Cyan"
+    override val presetBlue = "Blue"
+    override val presetPurple = "Purple"
+    override val presetPink = "Pink"
 
     override val serviceChannelName = "Cooler service"
     override val serviceChannelDesc = "Cooler auto-mode and status notifications"
@@ -488,14 +527,21 @@ object EnStrings : AppStrings {
 /**
  * 当前使用的文案表。
  *
- * @param override 设置中选择的语言。`"zh"` 和 `"en"` 强制指定语言；其他值（包括 `"system"`）使用系统 locale。
+ * 设置中明确选择的语言优先；跟随系统时按 locale 判断。
  * 应用文案集中在这张 Kotlin 表中，切换语言时只需换表，不必设置 per-app locale。
  * 系统级文案（例如权限弹窗）仍使用系统语言。
  */
-fun stringsFor(locale: Locale, override: String? = null): AppStrings = when (override) {
-    "zh" -> ZhStrings
-    "en" -> EnStrings
-    else -> if (locale.language.equals("zh", ignoreCase = true)) ZhStrings else EnStrings
+fun stringsFor(locale: Locale, override: String? = null): AppStrings = when (AppLanguage.fromSetting(override)) {
+    AppLanguage.SIMPLIFIED_CHINESE -> ZhStrings
+    AppLanguage.TRADITIONAL_CHINESE -> ZhHantStrings
+    AppLanguage.ENGLISH -> EnStrings
+    AppLanguage.SYSTEM -> when {
+        locale.language != "zh" -> EnStrings
+        locale.script == "Hant" -> ZhHantStrings
+        locale.script.isNotEmpty() -> ZhStrings
+        locale.country == "TW" || locale.country == "HK" || locale.country == "MO" -> ZhHantStrings
+        else -> ZhStrings
+    }
 }
 
 val LocalStrings = staticCompositionLocalOf<AppStrings> { error("AppStrings not provided") }

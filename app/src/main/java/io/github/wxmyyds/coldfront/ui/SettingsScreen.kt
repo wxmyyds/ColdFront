@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.AppSettings
 import io.github.wxmyyds.coldfront.ui.component.RowIcon
 import io.github.wxmyyds.coldfront.ui.component.PageScaffold
@@ -36,7 +37,7 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
     val defaultDeviceId = snapshot?.defaultProfile?.id
     val dynamicColor = settings.dynamicColor
     val darkMode = settings.darkMode
-    val appLanguage = settings.appLanguage
+    val language = AppLanguage.fromSetting(settings.appLanguage)
     val palette = settings.palette
     val predictiveBack = settings.predictiveBack
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -47,15 +48,7 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
         "light" to strings.settingsDarkModeLight,
         "dark" to strings.settingsDarkModeDark,
     )
-    // 使用语言名称本身，让用户在任何界面语言下都能识别。
-    val languageOptions = listOf(
-        "system" to strings.settingsFollowSystem,
-        "zh" to "中文",
-        "en" to "English",
-    )
-    // 未知存储值按跟随系统显示，避免下拉行为空。
     val themeMode = if (themeOptions.any { it.first == darkMode }) darkMode else "system"
-    val language = if (languageOptions.any { it.first == appLanguage }) appLanguage else "system"
 
     PageScaffold(title = strings.settingsTitle) { inner ->
         LazyColumn(
@@ -71,13 +64,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                     item(key = "dynamicColor") {
                         SegmentedSwitchRow(
                             title = strings.settingsDynamicColor,
-                            summary = if (supportsDynamicColor) {
-                                strings.settingsDynamicColorDesc
-                            } else if (strings.langIsZh) {
-                                "需要 Android 12 或更高版本"
-                            } else {
-                                "Requires Android 12 or later"
-                            },
+                            summary = if (supportsDynamicColor) strings.settingsDynamicColorDesc
+                                else strings.settingsDynamicColorRequiresS,
                             checked = supportsDynamicColor && dynamicColor,
                             enabled = supportsDynamicColor,
                             onCheckedChange = { if (supportsDynamicColor) vm.setDynamicColor(it) },
@@ -149,12 +137,10 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                     item(key = "language") {
                         SegmentedDropdownRow(
                             title = strings.settingsLanguage,
-                            options = languageOptions.map { it.first },
+                            options = AppLanguage.entries,
                             selected = language,
-                            onSelect = { vm.setAppLanguage(it) },
-                            optionLabel = { value ->
-                                languageOptions.firstOrNull { it.first == value }?.second ?: value
-                            },
+                            onSelect = { vm.setAppLanguage(it.code) },
+                            optionLabel = { it.autonym ?: strings.settingsFollowSystem },
                             leadingContent = { RowIcon(R.drawable.materialsymbols_ic_language_rounded_filled) },
                         )
                     }

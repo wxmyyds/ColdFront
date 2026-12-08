@@ -8,17 +8,17 @@ import java.util.UUID
  * 官方另有 0x05=场景灯效，仅由场景联动(`sendScenarioCmd`)下发，8 Pro 灯效页不提供。
  * 本 App 不暴露该选项，因此 0x05 按未知处理。
  */
-enum class LightEffect(val code: Byte, val labelZh: String, val labelEn: String) {
-    COLORFUL(0x01, "炫彩", "Colorful"),
+enum class LightEffect(val code: Byte) {
+    COLORFUL(0x01),
     /** UI 上叫「呼吸」。协议里是不带颜色字节的全彩呼吸。 */
-    BREATH_FULLCOLOR(0x02, "呼吸", "Breathing"),
+    BREATH_FULLCOLOR(0x02),
     /**
      * 官方协议的单色呼吸。主菜单通过 [uiEffect] 合并到「呼吸」，
      * 子菜单、草稿、预览和命令必须保留此真实变体，不能归一成全彩。
      */
-    BREATH_SINGLE(0x03, "单色呼吸", "Breathing (Single)"),
-    ALWAYS_BRIGHT(0x04, "常亮", "Always On"),
-    OFF(0x06, "关闭", "Off"),
+    BREATH_SINGLE(0x03),
+    ALWAYS_BRIGHT(0x04),
+    OFF(0x06),
     ;
 
     /** 设备回报或旧档案中的单色呼吸，统一按「呼吸」呈现 */

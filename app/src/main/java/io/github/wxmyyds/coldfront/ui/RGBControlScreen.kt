@@ -76,6 +76,7 @@ import io.github.wxmyyds.coldfront.ui.component.PageScaffold
 import io.github.wxmyyds.coldfront.ui.component.SegmentedContainer
 import io.github.wxmyyds.coldfront.ui.component.SegmentedDropdownRow
 import io.github.wxmyyds.coldfront.ui.component.SegmentedGroup
+import io.github.wxmyyds.coldfront.ui.i18n.AppStrings
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.ui.theme.EmphasizedTypography
 import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
@@ -404,30 +405,28 @@ private fun effectIcon(e: LightEffect): Int = when (e) {
     LightEffect.OFF -> R.drawable.materialsymbols_ic_ac_unit_rounded_filled
 }
 
-private fun effectLabel(e: LightEffect, s: io.github.wxmyyds.coldfront.ui.i18n.AppStrings): String =
-    if (s.langIsZh) e.labelZh else e.labelEn
+private fun effectLabel(effect: LightEffect, strings: AppStrings): String = when (effect.uiEffect) {
+    LightEffect.ALWAYS_BRIGHT -> strings.rgbEffectAlwaysOn
+    LightEffect.BREATH_FULLCOLOR, LightEffect.BREATH_SINGLE -> strings.rgbEffectBreathing
+    LightEffect.COLORFUL -> strings.rgbEffectColorful
+    LightEffect.OFF -> strings.rgbEffectOff
+}
 
 // ───────────────────────── 颜色选择 ─────────────────────────
 
-private data class PresetColor(val labelZh: String, val labelEn: String, val color: Color)
+private data class PresetColor(val label: (AppStrings) -> String, val color: Color)
 
 private val PRESETS = listOf(
-    PresetColor("白", "White", Color(0xFFFFFFFF)),
-    PresetColor("红", "Red", Color(0xFFFF3B30)),
-    PresetColor("橙", "Orange", Color(0xFFFF9500)),
-    PresetColor("黄", "Yellow", Color(0xFFFFD60A)),
-    PresetColor("绿", "Green", Color(0xFF30D158)),
-    PresetColor("青", "Cyan", Color(0xFF64D2FF)),
-    PresetColor("蓝", "Blue", Color(0xFF0A84FF)),
-    PresetColor("紫", "Purple", Color(0xFFBF5AF2)),
-    PresetColor("粉", "Pink", Color(0xFFFF375F)),
+    PresetColor(AppStrings::presetWhite, Color(0xFFFFFFFF)),
+    PresetColor(AppStrings::presetRed, Color(0xFFFF3B30)),
+    PresetColor(AppStrings::presetOrange, Color(0xFFFF9500)),
+    PresetColor(AppStrings::presetYellow, Color(0xFFFFD60A)),
+    PresetColor(AppStrings::presetGreen, Color(0xFF30D158)),
+    PresetColor(AppStrings::presetCyan, Color(0xFF64D2FF)),
+    PresetColor(AppStrings::presetBlue, Color(0xFF0A84FF)),
+    PresetColor(AppStrings::presetPurple, Color(0xFFBF5AF2)),
+    PresetColor(AppStrings::presetPink, Color(0xFFFF375F)),
 )
-
-/** 预设色名跟灯效名同一套双语惯例（langIsZh），不硬编码中文 */
-private fun presetLabel(
-    p: PresetColor,
-    s: io.github.wxmyyds.coldfront.ui.i18n.AppStrings,
-): String = if (s.langIsZh) p.labelZh else p.labelEn
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -444,7 +443,7 @@ private fun PaletteRow(r: Int, g: Int, b: Int, onPick: (Int, Int, Int) -> Unit) 
     ) {
         PRESETS.forEach { preset ->
             val selected = preset.color.toArgb() == current
-            val label = presetLabel(preset, strings)
+            val label = preset.label(strings)
             Box(
                 modifier = Modifier
                     .minimumInteractiveComponentSize()

@@ -63,7 +63,7 @@ class SettingsRepositoryTest {
             repository.setPalette(palette)
             assertEquals(palette, repository.settings.first().palette)
         }
-        listOf("system", "zh", "en").forEach { language ->
+        listOf("system", "zh", "zh-Hant", "en").forEach { language ->
             repository.setAppLanguage(language)
             assertEquals(language, repository.appLanguage.first())
         }
