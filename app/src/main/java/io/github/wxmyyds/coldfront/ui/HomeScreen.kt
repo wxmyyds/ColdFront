@@ -70,19 +70,18 @@ import io.github.wxmyyds.coldfront.ui.theme.EmphasizedTypography
 import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
 import kotlin.math.roundToInt
 
-/** 首页内容状态，用于切换已连接、连接中、失败和空闲界面。 */
-private enum class HomeContentState { Connected, Connecting, Failed, Idle }
+/** 首页内容状态；连接失败和未连接共用同一个空闲界面。 */
+private enum class HomeContentState { Connected, Connecting, Idle }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
+fun HomeScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Unit) {
     val strings = LocalStrings.current
     val state by vm.liveState.collectAsStateWithLifecycle()
     val contentState = when (state.connection) {
         ConnectionState.CONNECTED -> HomeContentState.Connected
         ConnectionState.CONNECTING, ConnectionState.DISCOVERING -> HomeContentState.Connecting
-        ConnectionState.FAILED -> HomeContentState.Failed
-        else -> HomeContentState.Idle
+        ConnectionState.FAILED, ConnectionState.DISCONNECTED, ConnectionState.SCANNING -> HomeContentState.Idle
     }
     val connectedScrollState = rememberScrollState()
     val statusScrollState = rememberScrollState()
@@ -109,7 +108,7 @@ fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    ConnectedContent(vm, state)
+                    ConnectedContent(vm, state, isPageActive)
                 }
             } else {
                 // 短窗口仍保持最小高度，内容超出时允许向下滚动。
@@ -124,7 +123,6 @@ fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
                 ) {
                     when (target) {
                         HomeContentState.Connecting -> ConnectingContent(strings)
-                        HomeContentState.Failed -> FailedContent(strings, onAddDevice)
                         HomeContentState.Idle -> NotConnectedContent(strings, onAddDevice)
                         HomeContentState.Connected -> Unit
                     }
@@ -138,7 +136,7 @@ fun HomeScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState) {
+private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState, isPageActive: Boolean) {
     val strings = LocalStrings.current
 
     if (state.telemetryDegraded) {
@@ -170,7 +168,7 @@ private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState) {
     LaunchedEffect(state.connectionSessionId, state.powerLimited, limit) {
         savedNotice = savedNotice.normalized(state.connectionSessionId, state.powerLimited, limit)
     }
-    if (notice.shouldShow(state.powerLimited, limit)) {
+    if (notice.shouldShow(state.powerLimited, limit, isPageActive && state.isConnected)) {
         AlertDialog(
             onDismissRequest = { savedNotice = notice.copy(acknowledgedLimit = limit) },
             title = { Text(strings.homePowerLimitedTitle) },
@@ -477,34 +475,6 @@ private fun ConnectingContent(strings: AppStrings) {
     ) {
         LoadingIndicator(Modifier.size(40.dp))
         Text(strings.homeConnecting, style = MaterialTheme.typography.titleLarge)
-    }
-}
-
-@Composable
-private fun FailedContent(strings: AppStrings, onAddDevice: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            painterResource(R.drawable.materialsymbols_ic_ac_unit_rounded_filled),
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.error,
-        )
-        Text(
-            strings.homeConnectionFailed,
-            style = EmphasizedTypography.headlineSmall,
-        )
-        Text(
-            strings.homeRetryHint,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onAddDevice, shapes = ButtonDefaults.shapes()) {
-            Text(strings.homeGoScan)
-        }
     }
 }
 

@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalConfiguration
@@ -48,7 +49,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.domain.ConnectionState
-import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import io.github.wxmyyds.coldfront.ui.component.AppMotion
 import io.github.wxmyyds.coldfront.ui.component.PageScaffold
@@ -67,12 +67,14 @@ private enum class SavedDevicesContent { Loading, Empty, List }
 /** 设备页：保存的设备使用分组形状，添加设备使用 Extended FAB。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
-fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
+fun DevicesScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Unit) {
     val strings = LocalStrings.current
-    val profiles by vm.profiles.collectAsStateWithLifecycle()
-    val profilesLoaded by vm.profilesLoaded.collectAsStateWithLifecycle()
-    val state by vm.liveState.collectAsStateWithLifecycle()
-    var profileToDelete by remember { mutableStateOf<CoolerProfile?>(null) }
+    val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
+    val profiles = snapshot?.profiles.orEmpty()
+    val profilesLoaded = snapshot?.profilesLoaded == true
+    val connection by vm.savedDeviceConnection.collectAsStateWithLifecycle()
+    // The pager can dispose off-screen pages. Keep the pending dialog with the tab's saved state.
+    var profileIdToDelete by rememberSaveable { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val motionScheme = MaterialTheme.motionScheme
     PageScaffold(
@@ -126,9 +128,9 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
                             profile = profile,
                             index = index,
                             count = profiles.size,
-                            state = state,
+                            phase = connection.phase.takeIf { profile.macAddress.equals(connection.address, ignoreCase = true) },
                             onConnect = { vm.connectProfile(profile) },
-                            onDelete = { profileToDelete = profile },
+                            onDelete = { profileIdToDelete = profile.id },
                         )
                     }
                 }
@@ -136,9 +138,9 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
         }
     }
 
-    profileToDelete?.let { profile ->
+    profileIdToDelete?.takeIf { isPageActive }?.let { id -> profiles.firstOrNull { it.id == id } }?.let { profile ->
         AlertDialog(
-            onDismissRequest = { profileToDelete = null },
+            onDismissRequest = { profileIdToDelete = null },
             title = { Text(strings.devicesDelete) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,12 +151,12 @@ fun DevicesScreen(vm: CoolerViewModel, onAddDevice: () -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
-                    profileToDelete = null
+                    profileIdToDelete = null
                     vm.deleteProfile(profile.id)
                 }) { Text(strings.delete) }
             },
             dismissButton = {
-                TextButton(onClick = { profileToDelete = null }) { Text(strings.cancel) }
+                TextButton(onClick = { profileIdToDelete = null }) { Text(strings.cancel) }
             },
         )
     }
@@ -171,16 +173,14 @@ private fun SavedDeviceCard(
     profile: CoolerProfile,
     index: Int,
     count: Int,
-    state: CoolerLiveState,
+    phase: ConnectionState?,
     onConnect: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
-    val connected = state.isConnected && state.deviceAddress == profile.macAddress
-    val failed = state.connection == ConnectionState.FAILED && state.deviceAddress == profile.macAddress
-    val connecting = state.connection in listOf(
-        ConnectionState.CONNECTING, ConnectionState.DISCOVERING,
-    ) && state.deviceAddress == profile.macAddress
+    val connected = phase == ConnectionState.CONNECTED
+    val failed = phase == ConnectionState.FAILED
+    val connecting = phase == ConnectionState.CONNECTING || phase == ConnectionState.DISCOVERING
 
     Surface(
         shape = segmentedRowShapes(index = index, count = count).shape,
@@ -218,11 +218,11 @@ private fun SavedDeviceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (profile.lastConnectedAtMs > 0) {
+                val lastSeen = remember(locale, profile.lastConnectedAtMs) {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", locale).format(Date(profile.lastConnectedAtMs))
+                }
                 Text(
-                    strings.devicesLastSeen.format(
-                        SimpleDateFormat("yyyy-MM-dd HH:mm", locale)
-                            .format(Date(profile.lastConnectedAtMs))
-                    ),
+                    strings.devicesLastSeen.format(lastSeen),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

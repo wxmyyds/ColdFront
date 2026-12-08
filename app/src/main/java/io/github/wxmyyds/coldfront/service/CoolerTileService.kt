@@ -54,11 +54,12 @@ class CoolerTileService : TileService() {
                     return@launch
                 }
                 val current = ble.state.value
+                ble.connectionRequests.invalidate()
                 val requestVersion = ble.connectionRequests.version
                 if (current.isConnected && current.smartOn) {
                     // This action advertises auto mode OFF, unlike notification Close.
                     val target = ManualControlTarget.from(current) ?: return@launch
-                    CoolerService.switchToManual(this@CoolerTileService, target)
+                    CoolerService.switchToManual(this@CoolerTileService, target, requestVersion)
                 } else {
                     val active = ProfileRepository(applicationContext).loadActiveProfile()
                     if (!ble.connectionRequests.isCurrent(requestVersion)) return@launch
@@ -68,7 +69,7 @@ class CoolerTileService : TileService() {
                         showUnavailable()
                         return@launch
                     }
-                    CoolerService.startForProfile(this@CoolerTileService, profile)
+                    CoolerService.startAuto(this@CoolerTileService, AutoStartRequest(profile.id, requestVersion))
                 }
             } catch (e: CancellationException) {
                 throw e

@@ -2,7 +2,9 @@ package io.github.wxmyyds.coldfront.ble
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -16,15 +18,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * timeout poisons the session because retrying could consume the old callback. Telemetry can opt
  * out of poisoning; each timed-out owner/target/kind tuple then keeps a tombstone. The tombstone
  * remains permanent until teardown by default. With `quarantineOnTimeout = false`, only consuming
- * the old callback clears it, without applying that callback's value. [onQuarantined] reports
- * recovery needs for drainable lanes, repeats while they remain blocked, and reports promotion to
- * permanent quarantine.
+ * the old callback clears it, without applying that callback's value. [onOwnerTimeoutChanged]
+ * reports when an owner gains its first tombstone or loses its last one.
  */
 internal class GattOperationQueue(
     private val onTimeout: (owner: Any) -> Unit,
     // Retry once after an explicit platform rejection or failed callback. Acceptance still requires its callback.
     private val retryDelayMs: Long = 120,
-    private val onQuarantined: (owner: Any) -> Unit = {},
+    private val onOwnerTimeoutChanged: (owner: Any, hasTimedOut: Boolean) -> Unit = { _, _ -> },
     private val onDiagnostic: (owner: Any, target: Any, kind: Kind, message: String) -> Unit = { _, _, _, _ -> },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
@@ -63,8 +64,10 @@ internal class GattOperationQueue(
         timedOut[owner]?.get(target)?.get(kind)
 
     private fun markTimedOut(owner: Any, target: Any, kind: Kind, disposition: TimeoutDisposition) {
+        val firstTimeout = !hasTimedOut(owner)
         val targets = timedOut.getOrPut(owner) { java.util.IdentityHashMap() }
         targets.getOrPut(target) { mutableMapOf() }[kind] = disposition
+        if (firstTimeout) onOwnerTimeoutChanged(owner, true)
         _availabilityChanges.value++
     }
 
@@ -73,7 +76,10 @@ internal class GattOperationQueue(
         val kinds = targets[target] ?: return
         kinds.remove(kind)
         if (kinds.isEmpty()) targets.remove(target)
-        if (targets.isEmpty()) timedOut.remove(owner)
+        if (targets.isEmpty()) {
+            timedOut.remove(owner)
+            onOwnerTimeoutChanged(owner, false)
+        }
         _availabilityChanges.value++
     }
 
@@ -81,7 +87,10 @@ internal class GattOperationQueue(
      * Returns false for unsolicited, stale-owner, wrong-kind/target, or timed-out callbacks.
      * A drainable timeout consumes its old callback but still returns false: its value is stale.
      */
-    fun complete(owner: Any, target: Any, kind: Kind, result: Result): Boolean {
+    fun complete(
+        owner: Any, target: Any, kind: Kind, result: Result,
+        beforeResume: () -> Unit = {},
+    ): Boolean {
         val disposition = timeoutDisposition(owner, target, kind)
         if (disposition != null) {
             if (disposition == TimeoutDisposition.DRAINABLE) removeTimedOut(owner, target, kind)
@@ -90,13 +99,20 @@ internal class GattOperationQueue(
         val operation = pending ?: return false
         if (operation.owner !== owner || operation.target !== target || operation.kind != kind) return false
         clear(operation)
-        operation.completion.complete(result)
+        try {
+            beforeResume()
+        } finally {
+            operation.completion.complete(result)
+        }
         return true
     }
 
     /** Call only after invalidating the owner, before closing its transport. */
     fun abort(owner: Any) {
-        if (timedOut.remove(owner) != null) _availabilityChanges.value++
+        if (timedOut.remove(owner) != null) {
+            onOwnerTimeoutChanged(owner, false)
+            _availabilityChanges.value++
+        }
         val operation = pending ?: return
         if (operation.owner !== owner) return
         clear(operation)
@@ -115,30 +131,23 @@ internal class GattOperationQueue(
         isCurrent: () -> Boolean,
         poisonOnTimeout: Boolean = true,
         quarantineOnTimeout: Boolean = true,
+        canStart: () -> Boolean = { true },
         start: () -> Boolean,
-    ): Result = mutex.withLock {
-        if (!isCurrent()) return@withLock Result(false)
-        val disposition = timeoutDisposition(owner, target, kind)
-        if (disposition != null) {
-            if (disposition == TimeoutDisposition.DRAINABLE) {
-                // A stricter caller cannot reuse a lane while its old callback is pending.
-                if (poisonOnTimeout) onTimeout(owner)
-                else {
-                    if (quarantineOnTimeout) {
-                        markTimedOut(owner, target, kind, TimeoutDisposition.PERMANENT)
+    ): Result {
+        var attempt = 1
+        while (true) {
+            val result = mutex.withLock {
+                currentCoroutineContext().ensureActive()
+                if (!isCurrent() || !canStart()) return Result(false)
+                val disposition = timeoutDisposition(owner, target, kind)
+                if (disposition != null) {
+                    if (disposition == TimeoutDisposition.DRAINABLE) {
+                        // A stricter caller cannot reuse a lane while its old callback is pending.
+                        if (poisonOnTimeout) onTimeout(owner)
+                        else if (quarantineOnTimeout) markTimedOut(owner, target, kind, TimeoutDisposition.PERMANENT)
                     }
-                    // A drainable retry can report again if setup has not exposed the degradation.
-                    onQuarantined(owner)
+                    return Result(false)
                 }
-            }
-            return@withLock Result(false)
-        }
-        // Cancellation cannot release an operation Android has accepted. Disconnect can abort
-        // the owner, and the timeout remains bounded.
-        withContext(NonCancellable) {
-            var result = Result(false)
-            for (attempt in 0..1) {
-                if (!isCurrent()) return@withContext Result(false)
                 val operation = Pending(owner, target, kind)
                 check(pending == null)
                 pending = operation
@@ -146,40 +155,38 @@ internal class GattOperationQueue(
                 val accepted = try {
                     start()
                 } catch (e: Exception) {
-                    onDiagnostic(owner, target, kind, "attempt=${attempt + 1} exception=$e")
+                    onDiagnostic(owner, target, kind, "attempt=$attempt exception=$e")
                     false
                 }
-                onDiagnostic(owner, target, kind, "attempt=${attempt + 1} accepted=$accepted timeoutMs=$timeoutMs")
-                if (accepted) {
-                    val callback = withTimeoutOrNull(timeoutMs) { operation.completion.await() }
+                onDiagnostic(owner, target, kind, "attempt=$attempt accepted=$accepted timeoutMs=$timeoutMs")
+                if (!accepted) {
                     clear(operation)
-                    onDiagnostic(owner, target, kind,
-                        "attempt=${attempt + 1} elapsedMs=${nowMs() - startedAt} " +
-                            "success=${callback?.success} status=${callback?.status} timeout=${callback == null}")
-                    if (callback == null) {
-                        // Do not retry after timeout. Android callbacks carry no generation, so the
-                        // lane stays blocked until teardown or the old callback drains.
-                        if (poisonOnTimeout) onTimeout(owner)
-                        else {
-                            markTimedOut(
-                                owner, target, kind,
-                                if (quarantineOnTimeout) TimeoutDisposition.PERMANENT else TimeoutDisposition.DRAINABLE,
-                            )
-                            onQuarantined(owner)
-                        }
-                        return@withContext Result(false)
-                    }
-                    result = callback
-                } else {
-                    clear(operation)
-                    result = Result(false)
+                    return@withLock Result(false)
                 }
-                if (!isCurrent()) return@withContext Result(false)
-                if (result.success) break
-                if (attempt == 0) delay(retryDelayMs)
+                // Hold the lane even if the caller cancels while Android owes a callback.
+                val callback = withContext(NonCancellable) {
+                    withTimeoutOrNull(timeoutMs) { operation.completion.await() }
+                }
+                clear(operation)
+                onDiagnostic(owner, target, kind,
+                    "attempt=$attempt elapsedMs=${nowMs() - startedAt} " +
+                        "success=${callback?.success} status=${callback?.status} timeout=${callback == null}")
+                if (callback == null) {
+                    // Android callbacks carry no generation. Keep the old callback isolated.
+                    if (poisonOnTimeout) onTimeout(owner)
+                    else markTimedOut(
+                        owner, target, kind,
+                        if (quarantineOnTimeout) TimeoutDisposition.PERMANENT else TimeoutDisposition.DRAINABLE,
+                    )
+                    return Result(false)
+                }
+                callback
             }
-            // The callback releases the operation; no post-callback delay is needed.
-            if (isCurrent()) result else Result(false)
+            if (!isCurrent()) return Result(false)
+            if (result.success || attempt == 2) return result
+            // After an explicit failure, other operations can dispatch during the retry delay.
+            delay(retryDelayMs)
+            attempt++
         }
     }
 }

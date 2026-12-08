@@ -25,6 +25,7 @@ import io.github.wxmyyds.coldfront.ui.i18n.AppStrings
 import io.github.wxmyyds.coldfront.ui.i18n.stringsFor
 import java.io.IOException
 import java.util.Locale
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,31 +47,40 @@ class CoolerService : Service() {
         const val ACTION_START_AUTO = "io.github.wxmyyds.coldfront.START_AUTO"
         const val ACTION_STOP = "io.github.wxmyyds.coldfront.STOP"
         const val ACTION_SWITCH_TO_MANUAL = "io.github.wxmyyds.coldfront.SWITCH_TO_MANUAL"
-        const val ACTION_RECONNECT = "io.github.wxmyyds.coldfront.RECONNECT"
+        private const val ACTION_RECONNECT = "io.github.wxmyyds.coldfront.RECONNECT"
+        internal const val ACTION_RESTORE = "io.github.wxmyyds.coldfront.RESTORE"
         private const val EXTRA_CONTROL_ADDRESS = "control_address"
         private const val EXTRA_CONTROL_SESSION = "control_session"
         private const val EXTRA_PROFILE_ID = "profile_id"
+        private const val EXTRA_CONNECTION_REQUEST_VERSION = "connection_request_version"
+        private const val EXTRA_AUTO_START_PROCESS = "auto_start_process"
         private const val ACTION_VALIDATE_TARGET = "io.github.wxmyyds.coldfront.VALIDATE_TARGET"
+        // Connection request versions restart from zero with the process.
+        private val autoStartProcess = UUID.randomUUID().toString()
 
-        fun startForProfile(context: Context, profile: CoolerProfile) {
+        internal fun startAuto(context: Context, request: AutoStartRequest) {
             start(context, Intent(context, CoolerService::class.java).apply {
                 action = ACTION_START_AUTO
-                putExtra(EXTRA_PROFILE_ID, profile.id)
+                putExtra(EXTRA_PROFILE_ID, request.profileId)
+                putExtra(EXTRA_CONNECTION_REQUEST_VERSION, request.connectionRequestVersion)
+                putExtra(EXTRA_AUTO_START_PROCESS, autoStartProcess)
             })
         }
 
-        internal fun switchToManual(context: Context, target: ManualControlTarget) =
-            sendControl(context, target, ACTION_SWITCH_TO_MANUAL)
+        internal fun switchToManual(context: Context, target: ManualControlTarget, version: Long) =
+            sendControl(context, target, version, ACTION_SWITCH_TO_MANUAL)
 
         /** Stop background recovery; the BLE coordinator handles the Boost transition. */
-        internal fun stopForTarget(context: Context, target: ManualControlTarget) =
-            sendControl(context, target, ACTION_STOP)
+        internal fun stopForTarget(context: Context, target: ManualControlTarget, version: Long) =
+            sendControl(context, target, version, ACTION_STOP)
 
-        private fun sendControl(context: Context, target: ManualControlTarget, action: String) {
+        private fun sendControl(context: Context, target: ManualControlTarget, version: Long, action: String) {
             start(context, Intent(context, CoolerService::class.java).apply {
                 this.action = action
                 putExtra(EXTRA_CONTROL_ADDRESS, target.address)
                 putExtra(EXTRA_CONTROL_SESSION, target.sessionId)
+                putExtra(EXTRA_CONNECTION_REQUEST_VERSION, version)
+                putExtra(EXTRA_AUTO_START_PROCESS, autoStartProcess)
             })
         }
 
@@ -141,18 +151,18 @@ class CoolerService : Service() {
     }
 
     private suspend fun handleCommand(intent: Intent?) {
-        val requestVersion = ble.connectionRequests.version
         when (intent?.action) {
             ACTION_START_AUTO -> {
-                val id = intent.getStringExtra(EXTRA_PROFILE_ID) ?: run { stopSelfSafely(); return }
-                profiles.setServiceProfile(id)
-                val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                if (!profile.deviceType.supportsAutoMode) {
-                    profiles.setServiceProfile(null)
-                    stopSelfSafely()
-                    return
+                val request = intent.autoStartRequest()
+                val profile = try {
+                    request?.persistIfCurrent(profiles, ble.connectionRequests)
+                } catch (e: IOException) {
+                    Log.e(TAG, "Cannot persist auto start", e)
+                    null
                 }
-                activate(profile, requestVersion)
+                // The final version check and activation run on Main without a suspension between them.
+                if (profile != null && request != null) activate(profile, request.connectionRequestVersion)
+                else if (target == null) stopSelfSafely()
             }
             ACTION_STOP, ACTION_SWITCH_TO_MANUAL -> {
                 val controlTarget = if (intent.hasExtra(EXTRA_CONTROL_SESSION)) {
@@ -162,7 +172,13 @@ class CoolerService : Service() {
                     )
                 } else null
                 // Notification actions without a captured target address the service's current target.
-                if (controlTarget != null && !controlTarget.matches(ble.state.value)) {
+                val requestVersion = if (controlTarget != null) intent.requestVersion() else {
+                    ble.connectionRequests.invalidate()
+                    ble.connectionRequests.version
+                }
+                if (requestVersion == null || !ble.connectionRequests.isCurrent(requestVersion) ||
+                    (controlTarget != null && !controlTarget.matches(ble.state.value))
+                ) {
                     // A delayed action must not affect a newer target or replacement session, even
                     // when both sessions use the same address.
                     if (target == null) stopSelfSafely()
@@ -172,11 +188,15 @@ class CoolerService : Service() {
                 // Notification Close leaves the device mode unchanged.
                 val intendedAddress = intent.getStringExtra(EXTRA_CONTROL_ADDRESS)
                     ?: target?.macAddress ?: profiles.loadServiceProfile()?.macAddress
+                val cleared = profiles.clearServiceProfile { ble.connectionRequests.isCurrent(requestVersion) }
+                if (!cleared) {
+                    if (target == null) stopSelfSafely()
+                    return
+                }
                 stopping = true
                 activation?.cancel()
                 ble.clearLinkLoss()
-                profiles.setServiceProfile(null)
-                if (intent.action == ACTION_SWITCH_TO_MANUAL) {
+                if (intent.action == ACTION_SWITCH_TO_MANUAL && ble.connectionRequests.isCurrent(requestVersion)) {
                     val state = ble.state.value
                     val sent = intendedAddress != null && state.isConnected &&
                         intendedAddress.equals(state.deviceAddress, ignoreCase = true) &&
@@ -186,10 +206,16 @@ class CoolerService : Service() {
                 }
                 stopSelfSafely()
             }
-            ACTION_RECONNECT, null -> {
-                // START_STICKY may deliver a null Intent. Recover only an explicitly saved target.
+            ACTION_RECONNECT, ACTION_RESTORE, null -> {
+                // Boot and START_STICKY are not new user intents.
+                if (intent?.action != ACTION_RECONNECT && !ble.connectionRequests.canRestoreAutomatically()) {
+                    if (target == null) stopSelfSafely()
+                    return
+                }
+                val requestVersion = ble.connectionRequests.version
                 val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
-                activate(profile, requestVersion)
+                if (ble.connectionRequests.isCurrent(requestVersion)) activate(profile, requestVersion)
+                else if (target == null) stopSelfSafely()
             }
             ACTION_VALIDATE_TARGET -> {
                 // A flow emission can be stale by the time this command runs; read storage again.
@@ -199,14 +225,19 @@ class CoolerService : Service() {
         }
     }
 
+    private fun Intent.requestVersion(): Long? =
+        if (getStringExtra(EXTRA_AUTO_START_PROCESS) == autoStartProcess && hasExtra(EXTRA_CONNECTION_REQUEST_VERSION)) {
+            getLongExtra(EXTRA_CONNECTION_REQUEST_VERSION, Long.MIN_VALUE)
+        } else null
+
+    private fun Intent.autoStartRequest(): AutoStartRequest? {
+        val id = getStringExtra(EXTRA_PROFILE_ID) ?: return null
+        val version = requestVersion() ?: return null
+        return AutoStartRequest(id, version)
+    }
+
     private fun activate(profile: CoolerProfile, requestVersion: Long) {
-        // A user may connect or disconnect while service storage is suspended. Keep that newer
-        // intent even if its session has already failed by the time the profile read completes.
-        if (!ble.connectionRequests.isCurrent(requestVersion)) {
-            Log.d(TAG, "Ignoring service activation superseded during profile access")
-            if (target == null) stopSelfSafely()
-            return
-        }
+        ble.connectionRequests.confirmServiceOwner(requestVersion)
         // Clear stale UI link-loss state so it cannot resume a second session after the service connects.
         ble.clearLinkLoss()
         stopping = false
@@ -215,13 +246,14 @@ class CoolerService : Service() {
         activationFailed = false
         val current = ble.state.value
         if (serviceNeedsConnection(profile, current)) {
-            ble.connectByAddress(profile.macAddress, profile.deviceType)
+            ble.connectServiceTarget(profile.macAddress, profile.deviceType)
         }
         activation = scope.launch {
             ble.state.filter { it.isConnected && profile.matches(it) }
                 .distinctUntilChangedBy { it.connectionSessionId }
                 .collect {
                     // CONNECTED follows initialization. The manager reports Smart only after the write succeeds.
+                    if (!ble.connectionRequests.isCurrent(requestVersion)) return@collect
                     activationFailed = !ble.setSmartAndAwait(true)
                     if (activationFailed) showControlFailure()
                     // A retry may leave StateFlow unchanged, so refresh notification text and actions both ways.

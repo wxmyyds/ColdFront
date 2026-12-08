@@ -130,7 +130,7 @@ class ProfileJsonTest {
             .put(JSONArray().put("opaque")).put(JSONObject.NULL)
         val store = TestPreferencesStore(mutablePreferencesOf(profilesKey to input.toString()))
         val repository = ProfileRepository(store)
-        assertEquals(listOf("known"), repository.profiles.first().map { it.id })
+        assertEquals(listOf("known"), repository.observeProfileSnapshot { throw it }.first().profiles.map { it.id })
         repository.recordConnection(CoolerLiveState(
             connection = ConnectionState.CONNECTED,
             deviceType = CoolerDeviceType.JACKET_6_PRO,
@@ -149,7 +149,7 @@ class ProfileJsonTest {
         val expected = JSONArray().put(unknownModel).put(unknownMode).put(malformed)
             .put(JSONArray().put("opaque")).put(JSONObject.NULL)
         assertTrue(expected.similar(JSONArray(store.snapshot[profilesKey])))
-        assertTrue(repository.profiles.first().isEmpty())
+        assertTrue(repository.observeProfileSnapshot { throw it }.first().profiles.isEmpty())
         // Even an explicit ID that happens to belong to a hidden future row must not destroy it.
         repository.delete("future-model")
         assertTrue(expected.similar(JSONArray(store.snapshot[profilesKey])))

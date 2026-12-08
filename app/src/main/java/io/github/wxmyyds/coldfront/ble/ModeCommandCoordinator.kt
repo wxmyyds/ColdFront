@@ -16,6 +16,8 @@ internal class ModeCommandCoordinator(scope: CoroutineScope) {
         val other: Mode get() = if (this == SMART) BOOST else SMART
     }
 
+    enum class ReportedState { ABSENT, UNKNOWN, OFF, ON }
+
     class Request internal constructor(
         val mode: Mode,
         val on: Boolean,
@@ -24,6 +26,7 @@ internal class ModeCommandCoordinator(scope: CoroutineScope) {
     private val commands = CommandMailbox(scope)
     private var closed = false
     private var latest: Request? = null
+    private val enabling = mutableSetOf<Request>()
     // A queued/accepted ON may reach the device before any confirming read-back. Never
     // clear this on supersession, failed writes, or an OFF request that has not succeeded.
     private val possiblyOn = mutableSetOf<Mode>()
@@ -31,8 +34,13 @@ internal class ModeCommandCoordinator(scope: CoroutineScope) {
     fun request(mode: Mode, on: Boolean): Request =
         Request(mode, on).also {
             latest = it
-            if (on) possiblyOn += mode
+            if (on) {
+                enabling += it
+                possiblyOn += mode
+            }
         }
+
+    val isEnablingMode: Boolean get() = enabling.isNotEmpty()
 
     fun isFresh(request: Request): Boolean = !closed && latest === request
 
@@ -40,21 +48,28 @@ internal class ModeCommandCoordinator(scope: CoroutineScope) {
     fun close() {
         closed = true
         latest = null
+        enabling.clear()
         commands.close()
+    }
+
+    private fun needsOff(mode: Mode, reported: ReportedState): Boolean = when (reported) {
+        ReportedState.ABSENT -> false
+        ReportedState.OFF -> mode in possiblyOn
+        ReportedState.UNKNOWN, ReportedState.ON -> true
     }
 
     /** Safety enforcement is not a new user intent and must not supersede a Smart transition. */
     suspend fun enforceOff(
         mode: Mode,
         isCurrent: () -> Boolean,
-        reportedOn: () -> Boolean,
+        reportedState: () -> ReportedState,
         writeOff: suspend (fresh: () -> Boolean) -> Boolean?,
     ): Boolean {
         if (closed) return false
         return commands.execute {
             val fresh = { !closed && isCurrent() }
             if (!fresh()) return@execute false
-            if (mode !in possiblyOn && !reportedOn()) return@execute true
+            if (!needsOff(mode, reportedState())) return@execute true
             val ok = writeOff(fresh) == true
             if (!ok || !fresh()) return@execute false
             possiblyOn -= mode
@@ -71,25 +86,29 @@ internal class ModeCommandCoordinator(scope: CoroutineScope) {
     suspend fun execute(
         request: Request,
         isCurrent: () -> Boolean,
-        reportedOn: (Mode) -> Boolean,
+        reportedState: (Mode) -> ReportedState,
         write: suspend (mode: Mode, on: Boolean, fresh: () -> Boolean) -> Boolean?,
     ): Boolean {
         if (closed) return false
-        return commands.execute event@{
-            val compositeFresh = { isCurrent() && isFresh(request) }
-            if (!compositeFresh()) return@event false
-            val other = request.mode.other
-            if (request.on && (other in possiblyOn || reportedOn(other))) {
-                if (write(other, false, compositeFresh) != true || !compositeFresh()) {
-                    return@event false
+        return try {
+            commands.execute event@{
+                val compositeFresh = { isCurrent() && isFresh(request) }
+                if (!compositeFresh()) return@event false
+                val other = request.mode.other
+                if (request.on && needsOff(other, reportedState(other))) {
+                    if (write(other, false, compositeFresh) != true || !compositeFresh()) {
+                        return@event false
+                    }
+                    possiblyOn -= other
                 }
-                possiblyOn -= other
+                if (!compositeFresh()) return@event false
+                val ok = write(request.mode, request.on, compositeFresh) == true
+                if (!ok || !compositeFresh()) return@event false
+                if (!request.on) possiblyOn -= request.mode
+                true
             }
-            if (!compositeFresh()) return@event false
-            val ok = write(request.mode, request.on, compositeFresh) == true
-            if (!ok || !compositeFresh()) return@event false
-            if (!request.on) possiblyOn -= request.mode
-            true
+        } finally {
+            enabling -= request
         }
     }
 }

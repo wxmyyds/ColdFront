@@ -17,6 +17,26 @@ class GattOperationQueueTest {
     private val success = GattOperationQueue.Result(true)
 
     @Test
+    fun `accepted read state is published before its completion and wrong callbacks cannot publish`() = runTest {
+        val owner = Any()
+        val target = Any()
+        val kind = GattOperationQueue.Kind.READ
+        val queue = GattOperationQueue(onTimeout = { error("Unexpected timeout") })
+        var published = false
+        val read = async {
+            queue.execute(owner, target, kind, 1000, { true }) { true }
+            assertTrue(published)
+        }
+        runCurrent()
+        assertFalse(queue.complete(Any(), target, kind, success) { error("Wrong owner") })
+        assertTrue(queue.complete(owner, target, kind, success) {
+            assertFalse(read.isCompleted)
+            published = true
+        })
+        read.await()
+    }
+
+    @Test
     fun `diagnostics retain original callback status and elapsed time`() = runTest {
         val owner = Any()
         val target = Any()
@@ -104,6 +124,29 @@ class GattOperationQueueTest {
     }
 
     @Test
+    fun `cancelled accepted operation still quarantines a missing callback`() = runTest {
+        val owner = Any()
+        val target = Any()
+        val kind = GattOperationQueue.Kind.READ
+        val queue = GattOperationQueue(onTimeout = { error("Unexpected fatal timeout") })
+        val operation = launch {
+            queue.execute(owner, target, kind, 100, { true },
+                poisonOnTimeout = false, quarantineOnTimeout = false) { true }
+        }
+        runCurrent()
+        operation.cancel()
+        runCurrent()
+        assertFalse(operation.isCompleted)
+        advanceTimeBy(100)
+        runCurrent()
+        assertTrue(operation.isCompleted)
+        assertTrue(queue.hasTimedOut(owner))
+        assertFalse(queue.isAvailable(owner, target, kind))
+        assertFalse(queue.complete(owner, target, kind, success))
+        assertTrue(queue.isAvailable(owner, target, kind))
+    }
+
+    @Test
     fun `cancelled service style waiter does not cancel manager owned smart command`() = runTest {
         val owner = Any()
         val target = Any()
@@ -184,7 +227,7 @@ class GattOperationQueueTest {
         val degradedOwners = mutableListOf<Any>()
         val queue = GattOperationQueue(
             onTimeout = { error("Optional timeout must not poison owner") },
-            onQuarantined = { degradedOwners += it },
+            onOwnerTimeoutChanged = { owner, blocked -> if (blocked) degradedOwners += owner },
         )
         val timedOut = async {
             queue.execute(old, target, GattOperationQueue.Kind.READ, 100, { true }, poisonOnTimeout = false) { true }
@@ -218,7 +261,7 @@ class GattOperationQueueTest {
         var fatalTimeouts = 0
         val queue = GattOperationQueue(
             onTimeout = { fatalTimeouts++ },
-            onQuarantined = { error("Fatal timeout and explicit rejection must not report degradation") },
+            onOwnerTimeoutChanged = { _, _ -> error("Fatal timeout and explicit rejection must not report degradation") },
         )
         val fatal = async {
             queue.execute(owner, target, GattOperationQueue.Kind.WRITE, 100, { true }) { true }
@@ -278,7 +321,11 @@ class GattOperationQueueTest {
             Triple(owner, Token("target"), GattOperationQueue.Kind.READ),
             Triple(Token("gatt"), target, GattOperationQueue.Kind.READ),
         )
-        val queue = GattOperationQueue(onTimeout = { error("Unexpected fatal timeout") })
+        val timeoutStates = mutableListOf<Pair<Token, Boolean>>()
+        val queue = GattOperationQueue(
+            onTimeout = { error("Unexpected fatal timeout") },
+            onOwnerTimeoutChanged = { changedOwner, blocked -> timeoutStates += (changedOwner as Token) to blocked },
+        )
         for ((laneOwner, laneTarget, kind) in lanes) {
             val operation = async {
                 queue.execute(laneOwner, laneTarget, kind, 100, { true },
@@ -287,7 +334,11 @@ class GattOperationQueueTest {
             advanceUntilIdle()
             assertFalse(operation.await().success)
         }
+        assertEquals(2, timeoutStates.size)
+        assertTrue(timeoutStates[0].first === owner && timeoutStates[0].second)
+        assertTrue(timeoutStates[1].first === lanes.last().first && timeoutStates[1].second)
         assertFalse(queue.complete(owner, target, GattOperationQueue.Kind.READ, success))
+        assertEquals(2, timeoutStates.size)
         var blockedStarts = 0
         for ((laneOwner, laneTarget, kind) in lanes.drop(1)) {
             assertFalse(queue.execute(laneOwner, laneTarget, kind, 100, { true },
@@ -305,6 +356,9 @@ class GattOperationQueueTest {
         assertTrue(queue.complete(owner, target, GattOperationQueue.Kind.READ, success))
         advanceUntilIdle()
         assertTrue(retry.await().success)
+        assertEquals(4, timeoutStates.size)
+        assertTrue(timeoutStates[2].first === owner && !timeoutStates[2].second)
+        assertTrue(timeoutStates[3].first === lanes.last().first && !timeoutStates[3].second)
     }
 
     @Test
@@ -380,11 +434,14 @@ class GattOperationQueueTest {
             val owner = Any()
             val target = Any()
             var starts = 0
-            val degradedOwners = mutableListOf<Any>()
+            val timeoutStates = mutableListOf<Boolean>()
             val committed = mutableListOf<GattOperationQueue.Result>()
             val queue = GattOperationQueue(
                 onTimeout = { error("Non-permanent timeout must not poison the owner") },
-                onQuarantined = { degradedOwners += it },
+                onOwnerTimeoutChanged = { actualOwner, blocked ->
+                    assertTrue(actualOwner === owner)
+                    timeoutStates += blocked
+                },
             )
             fun callback(value: GattOperationQueue.Result): Boolean {
                 val matched = queue.complete(owner, target, kind, value)
@@ -400,7 +457,7 @@ class GattOperationQueueTest {
             runCurrent()
             assertFalse(first.await().success)
             assertEquals(1, starts)
-            assertEquals(listOf(owner), degradedOwners)
+            assertEquals(listOf(true), timeoutStates)
 
             // B arrives after A timed out, but must never reach the platform yet.
             val blocked = async {
@@ -415,12 +472,13 @@ class GattOperationQueueTest {
             assertFalse(queue.execute(owner, target, kind, 100, { true },
                 poisonOnTimeout = false, quarantineOnTimeout = false) { starts++; true }.success)
             assertEquals(1, starts)
-            assertEquals(listOf(owner, owner, owner), degradedOwners)
+            assertEquals(listOf(true), timeoutStates)
 
             val oldValue = GattOperationQueue.Result(true, byteArrayOf(1), rssi = -80)
             assertFalse(callback(oldValue))
             assertTrue(committed.isEmpty())
             assertFalse(callback(oldValue)) // Unsolicited once the tombstone is gone.
+            assertEquals(listOf(true, false), timeoutStates)
 
             // Only a new B, started after draining A, can accept and commit B's callback.
             val retry = async {
@@ -474,19 +532,16 @@ class GattOperationQueueTest {
     }
 
     @Test
-    fun `periodic read upgrades undrained initial read and reports degradation after readiness`() = runTest {
+    fun `upgrading an undrained initial read keeps degradation active`() = runTest {
         val owner = Any()
         val target = Any()
-        var ready = false
         var starts = 0
-        var reports = 0
-        val degradedOwners = mutableListOf<Any>()
+        val timeoutStates = mutableListOf<Boolean>()
         val queue = GattOperationQueue(
             onTimeout = { error("Optional read must not poison the owner") },
-            onQuarantined = {
-                reports++
-                // Mirrors the manager: initialization cannot expose degradation yet.
-                if (ready) degradedOwners += it
+            onOwnerTimeoutChanged = { actualOwner, blocked ->
+                assertTrue(actualOwner === owner)
+                timeoutStates += blocked
             },
         )
         val initial = async {
@@ -495,10 +550,9 @@ class GattOperationQueueTest {
         }
         advanceUntilIdle()
         assertFalse(initial.await().success)
-        assertEquals(1, reports)
-        assertTrue(degradedOwners.isEmpty())
+        assertTrue(queue.hasTimedOut(owner))
+        assertEquals(listOf(true), timeoutStates)
 
-        ready = true
         val periodic = async {
             queue.execute(owner, target, GattOperationQueue.Kind.READ, 100, { true },
                 poisonOnTimeout = false) { starts++; true }
@@ -506,8 +560,6 @@ class GattOperationQueueTest {
         runCurrent()
         assertFalse(periodic.await().success)
         assertEquals(1, starts)
-        assertEquals(2, reports)
-        assertEquals(listOf(owner), degradedOwners)
         // Once upgraded, neither callbacks nor lighter requests can lift quarantine.
         repeat(2) {
             assertFalse(queue.complete(owner, target, GattOperationQueue.Kind.READ, success))
@@ -515,7 +567,8 @@ class GattOperationQueueTest {
                 poisonOnTimeout = false, quarantineOnTimeout = false) { starts++; true }.success)
         }
         assertEquals(1, starts)
-        assertEquals(2, reports)
+        assertTrue(queue.hasTimedOut(owner))
+        assertEquals(listOf(true), timeoutStates)
     }
 
     @Test
@@ -595,6 +648,64 @@ class GattOperationQueueTest {
         advanceUntilIdle()
         assertEquals(2, starts)
         assertTrue(rejected.await().success)
+    }
+
+    @Test
+    fun `explicit failure frees transport during backoff and retry waits for the next accepted operation`() = runTest {
+        for (acceptedFirst in listOf(true, false)) {
+            val owner = Any()
+            val first = Any()
+            val second = Any()
+            val starts = mutableListOf<Any>()
+            val queue = GattOperationQueue(onTimeout = { error("Unexpected timeout") })
+            val retrying = async {
+                queue.execute(owner, first, GattOperationQueue.Kind.READ, 1000, { true }) {
+                    starts += first
+                    acceptedFirst || starts.size > 1
+                }
+            }
+            runCurrent()
+            if (acceptedFirst) {
+                assertTrue(queue.complete(owner, first, GattOperationQueue.Kind.READ, GattOperationQueue.Result(false)))
+                runCurrent()
+            }
+            val control = async {
+                queue.execute(owner, second, GattOperationQueue.Kind.WRITE, 1000, { true }) {
+                    starts += second
+                    true
+                }
+            }
+            runCurrent()
+            assertEquals(listOf(first, second), starts)
+            advanceTimeBy(120)
+            runCurrent()
+            assertFalse(retrying.isCompleted)
+            assertEquals(listOf(first, second), starts)
+            assertTrue(queue.complete(owner, second, GattOperationQueue.Kind.WRITE, success))
+            runCurrent()
+            assertEquals(listOf(first, second, first), starts)
+            assertTrue(queue.complete(owner, first, GattOperationQueue.Kind.READ, success))
+            assertTrue(retrying.await().success)
+            assertTrue(control.await().success)
+        }
+    }
+
+    @Test
+    fun `cancelling during backoff skips the retry`() = runTest {
+        var starts = 0
+        val queue = GattOperationQueue(onTimeout = { error("Unexpected timeout") })
+        val operation = launch {
+            queue.execute(Any(), Any(), GattOperationQueue.Kind.WRITE, 1000, { true }) {
+                starts++
+                false
+            }
+        }
+        runCurrent()
+        operation.cancel()
+        runCurrent()
+        assertTrue(operation.isCompleted)
+        advanceUntilIdle()
+        assertEquals(1, starts)
     }
 
     @Test

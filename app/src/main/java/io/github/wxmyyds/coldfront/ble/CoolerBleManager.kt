@@ -21,12 +21,14 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
-import androidx.core.util.size
 import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.Mode
+import io.github.wxmyyds.coldfront.ble.ModeCommandCoordinator.ReportedState
 import io.github.wxmyyds.coldfront.domain.CoolerBleConstants
 import io.github.wxmyyds.coldfront.domain.CoolerCapabilities
 import io.github.wxmyyds.coldfront.domain.CoolerDevice
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
+import io.github.wxmyyds.coldfront.data.ProfileMutationCoordinator
+import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerTelemetryReducer
 import io.github.wxmyyds.coldfront.domain.ConnectionFailure
@@ -34,7 +36,6 @@ import io.github.wxmyyds.coldfront.domain.ConnectionStage
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.HallMode
 import io.github.wxmyyds.coldfront.domain.Jacket6ProProtocol
-import io.github.wxmyyds.coldfront.domain.LightEffect
 import io.github.wxmyyds.coldfront.domain.RGBConfig
 import io.github.wxmyyds.coldfront.domain.RgbWriteState
 import io.github.wxmyyds.coldfront.domain.RgbWriteStatus
@@ -77,8 +78,13 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     // The scope survives release so the manager can be reused; release resets transport and state.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
-    private val bluetoothAdapter: BluetoothAdapter? =
+    private val profiles by lazy(LazyThreadSafetyMode.NONE) { ProfileRepository(context) }
+    internal val profileMutations by lazy(LazyThreadSafetyMode.NONE) {
+        ProfileMutationCoordinator(scope, record = { profiles.recordConnection(it) }, delete = { profiles.delete(it) })
+    }
+    private val bluetoothAdapter by lazy(LazyThreadSafetyMode.NONE) {
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
+    }
 
     private class Session(val id: Long, address: String, scope: CoroutineScope) {
         val startedAtMs = SystemClock.elapsedRealtime()
@@ -89,6 +95,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         val characteristics = mutableMapOf<UUID, BluetoothGattCharacteristic>()
         val generations = mutableMapOf<Control, Long>()
         val modeCommands = ModeCommandCoordinator(scope)
+        var pendingFanRequest: FanWriteRequest? = null
+        var fanWriteStarted = false
         var initJob: Job? = null
         var timeoutJob: Job? = null
         var pollJob: Job? = null
@@ -113,7 +121,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         val scanner: BluetoothLeScanner,
         val callback: ScanCallback,
         val connection: Session?,
-    )
+    ) {
+        val advertisements = ScanAdvertisements()
+    }
     private var session: Session? = null
     private var scanSession: ScanSession? = null
     private var nextSessionId = SystemClock.elapsedRealtimeNanos()
@@ -127,10 +137,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                 fail(it, "GATT callback timeout: ${it.lastOperation}")
             }
         },
-        onQuarantined = { owner ->
-            // Preserve the queue boundary and report the loss instead of showing stale telemetry.
+        onOwnerTimeoutChanged = { owner, hasTimedOut ->
             session?.takeIf { it.gatt === owner && ready(it) }?.let {
-                _state.update { state -> state.copy(telemetryDegraded = true) }
+                _state.update { state -> state.copy(telemetryDegraded = hasTimedOut) }
             }
         },
         onDiagnostic = { owner, target, kind, message ->
@@ -155,28 +164,27 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     val discoveredDevices: StateFlow<List<CoolerDevice>> = _discoveredDevices.asStateFlow()
     private val _rawDevices = MutableStateFlow<List<BleScanDiagnostic>>(emptyList())
     val rawDevices: StateFlow<List<BleScanDiagnostic>> = _rawDevices.asStateFlow()
-    private val _scanState = MutableStateFlow(
-        ScanState(
-            permissionGranted = BlePermissionManager.hasScanPermission(context),
-            locationServiceEnabled = BlePermissionManager.isLocationServiceEnabled(context),
-            bluetoothOn = isBluetoothEnabled,
-        )
-    )
+    // Consumers refresh on resume and before scanning; construction does not query scan readiness.
+    private val _scanState = MutableStateFlow(ScanState())
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
     private fun onMain(block: () -> Unit) { scope.launch { block() } }
     private fun owns(s: Session): Boolean = session === s
     private fun ready(s: Session): Boolean = owns(s) && _state.value.isConnected
-    val isBluetoothEnabled: Boolean
+    private val isBluetoothEnabled: Boolean
         get() = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
 
-    fun refreshScanConditions() = onMain { refreshScanConditionsInternal() }
+    fun refreshScanConditions(adapterTurningOff: Boolean = false) = onMain {
+        if (adapterTurningOff) preemptBrowseScan()
+        refreshScanConditionsInternal()
+    }
 
     private fun refreshScanConditionsInternal() {
         _scanState.update {
             it.copy(
                 permissionGranted = BlePermissionManager.hasScanPermission(context),
-                locationServiceEnabled = BlePermissionManager.isLocationServiceEnabled(context),
+                locationServiceEnabled = !BlePermissionManager.requiresLocationService ||
+                    BlePermissionManager.isLocationServiceEnabled(context),
                 bluetoothOn = isBluetoothEnabled,
             )
         }
@@ -191,8 +199,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private fun startScanInternal(connection: Session? = null) {
         refreshScanConditionsInternal()
         if (scanSession != null) return
-        if (!_scanState.value.permissionGranted || !isBluetoothEnabled) {
-            if (connection != null) fail(connection, "Scanning requires permission and an enabled adapter")
+        val readiness = _scanState.value
+        if (!readiness.canScan(BlePermissionManager.requiresLocationService)) {
+            if (connection != null) fail(connection, "Scan permission, Bluetooth or location service unavailable")
             return
         }
         val scanner = runCatching { bluetoothAdapter?.bluetoothLeScanner }.getOrNull()
@@ -271,12 +280,15 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                 }
                 return
             }
-            recordRaw(result)
-            val device = identify(result) ?: return
-            _discoveredDevices.update { list ->
-                if (list.any { it.address == device.address }) {
-                    list.map { if (it.address == device.address) device else it }
-                } else list + device
+            val advertisement = result.toAdvertisement()
+            val entry = scan.advertisements.accept(advertisement)
+            _discoveredDevices.value = scan.advertisements.devices()
+            _rawDevices.value = scan.advertisements.diagnostics()
+            if (advertisement.msd.isNotEmpty() || advertisement.serviceUuids.isNotEmpty() ||
+                advertisement.serviceData.isNotEmpty()
+            ) {
+                Log.d("BleDiag", "${entry.address} name=${entry.name} rssi=${entry.rssi} " +
+                    "msd=${entry.msd} uuids=${entry.serviceUuids} svcData=${entry.serviceData}")
             }
         } catch (e: SecurityException) {
             Log.w(TAG, "Scan permission revoked", e)
@@ -285,69 +297,26 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         }
     }
 
-    private fun recordRaw(result: ScanResult) {
-        val record = result.scanRecord ?: return
-        val msdSparse = record.manufacturerSpecificData
-        val msd = buildList {
-            for (i in 0 until msdSparse.size) {
-                add(msdSparse.keyAt(i) to (msdSparse.valueAt(i)?.toHex() ?: ""))
+    private fun ScanResult.toAdvertisement(): ScanAdvertisement {
+        val record = scanRecord
+        val msd = buildMap {
+            record?.manufacturerSpecificData?.let { data ->
+                for (i in 0 until data.size()) {
+                    put(data.keyAt(i), data.valueAt(i) ?: byteArrayOf())
+                }
             }
         }
-        val payload = msdSparse.get(CoolerBleConstants.MSD_COMPANY_ID)
-        val coolerType = if (payload != null && payload.size > 1) {
-            CoolerDeviceType.fromMsdType(
-                payload[0].toInt() and 0xFF,
-                payload[1].toInt() and 0xFF,
-                entryName(record.deviceName, result.device),
-            )
-        } else null
-        val entry = BleScanDiagnostic(
-            address = result.device.address,
-            name = record.deviceName ?: result.device.safeName(),
-            rssi = result.rssi,
+        return ScanAdvertisement(
+            address = device.address,
+            name = record?.deviceName?.takeIf { it.isNotBlank() } ?: device.safeName(),
+            rssi = rssi,
             msd = msd,
-            serviceUuids = record.serviceUuids?.map { it.toString() } ?: emptyList(),
-            serviceData = record.serviceData?.entries?.map { (k, v) -> k.uuid.toString() to (v?.toHex() ?: "") }
-                ?: emptyList(),
-            coolerType = coolerType,
+            serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty(),
+            serviceData = record?.serviceData?.entries?.associate { (key, value) ->
+                key.uuid to (value ?: byteArrayOf())
+            }.orEmpty(),
         )
-        if (msd.isNotEmpty() || entry.serviceUuids.isNotEmpty() || entry.serviceData.isNotEmpty()) {
-            Log.d("BleDiag", "${entry.address} name=${entry.name} rssi=${entry.rssi} " +
-                "msd=${entry.msd} uuids=${entry.serviceUuids} svcData=${entry.serviceData}")
-        }
-        _rawDevices.update { list ->
-            (list.filterNot { it.address == entry.address } + entry).sortedByDescending { it.rssi }.take(120)
-        }
     }
-
-    private fun identify(result: ScanResult): CoolerDevice? {
-        val device = result.device
-        val record = result.scanRecord
-        val name = record?.deviceName ?: device.safeName()
-        val msd = record?.manufacturerSpecificData?.get(CoolerBleConstants.MSD_COMPANY_ID)
-        val serviceUuids = record?.serviceUuids?.map { it.uuid }.orEmpty()
-        val msdType = if (msd != null && msd.size > CoolerBleConstants.MSD_INDEX_SUB_TYPE) {
-            CoolerDeviceType.fromMsdType(
-                msd[CoolerBleConstants.MSD_INDEX_MAIN_TYPE].toInt() and 0xFF,
-                msd[CoolerBleConstants.MSD_INDEX_SUB_TYPE].toInt() and 0xFF,
-                name,
-            )
-        } else null
-        val type = msdType ?: CoolerDeviceType.fromBleName(name) ?: return null
-        // The official 6-family scanner requires both the MSD type and the 4a41 family UUID.
-        // Keep legacy and name-only fallback devices out of this path.
-        if (type.usesJacket6ProFamilyProtocol &&
-            !Jacket6ProProtocol.isAdvertisement(
-                msd?.getOrNull(CoolerBleConstants.MSD_INDEX_MAIN_TYPE)?.toInt()?.and(0xFF) ?: -1,
-                msd?.getOrNull(CoolerBleConstants.MSD_INDEX_SUB_TYPE)?.toInt()?.and(0xFF) ?: -1,
-                serviceUuids,
-            )
-        ) return null
-        return CoolerDevice(device.address, name, type, result.rssi, matchedByName = msdType == null)
-    }
-
-    private fun entryName(advertised: String?, device: BluetoothDevice): String? =
-        advertised ?: device.safeName()
 
     // All entry points use the same permission, address, adapter, and exception handling.
     fun connect(device: CoolerDevice) = onMain {
@@ -368,13 +337,27 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         connectInternal(macAddress, type, null)
     }
 
-    private fun connectInternal(address: String, type: CoolerDeviceType, name: String?) {
+    /** Called by the Main-confined service after it claims the current request. */
+    internal fun connectServiceTarget(address: String, type: CoolerDeviceType) {
+        lastLinkLoss = null
+        connectInternal(address, type, null, userIntent = false)
+    }
+
+    private fun preemptBrowseScan() {
+        val scan = scanSession ?: return
+        if (scan.connection != null) return
+        stopScanInternal()
+        _scanState.update { it.copy(browsePreemption = it.browsePreemption + 1) }
+    }
+
+    private fun connectInternal(address: String, type: CoolerDeviceType, name: String?, userIntent: Boolean = true) {
         val normalizedAddress = address.trim().uppercase(java.util.Locale.ROOT)
-        if (!connectionRequests.begin(_state.value, normalizedAddress, type)) {
+        if (!connectionRequests.begin(_state.value, normalizedAddress, type, userIntent)) {
             Log.d(TAG, "Reusing session=${session?.id} for $normalizedAddress")
             return
         }
-        stopScanInternal()
+        preemptBrowseScan()
+        if (scanSession != null) stopScanInternal()
         disconnectInternal()
         val s = Session(++nextSessionId, normalizedAddress, scope)
         session = s
@@ -386,14 +369,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             deviceAddress = normalizedAddress,
         )
         Log.i(TAG, "session=${s.id} stage=${s.stage} connecting address=$normalizedAddress type=$type")
-        if (!BlePermissionManager.hasConnectPermission(context) || !BlePermissionManager.hasScanPermission(context) ||
-            !isBluetoothEnabled || !BluetoothAdapter.checkBluetoothAddress(normalizedAddress)
-        ) {
-            fail(s, "Missing scan/connect permission, disabled adapter or invalid address")
-            return
-        }
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R && !BlePermissionManager.isLocationServiceEnabled(context)) {
-            fail(s, "Location service required for BLE scanning")
+        if (!BlePermissionManager.hasConnectPermission(context) || !BluetoothAdapter.checkBluetoothAddress(normalizedAddress)) {
+            fail(s, "Missing connect permission or invalid address")
             return
         }
         // Resolve every entry point through a fresh advertisement. getRemoteDevice(String)
@@ -624,7 +601,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) = dispatch(s, g) {
             val success = status == BluetoothGatt.GATT_SUCCESS
-            if (operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi, status = status))) {
+            operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi, status = status)) {
                 _state.update { it.copy(rssi = rssi.takeIf { success }) }
             }
         }
@@ -653,8 +630,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     private fun readCallback(s: Session, g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) = dispatch(s, g) {
         val success = status == BluetoothGatt.GATT_SUCCESS
-        if (operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value, status = status)) && success) {
-            handleData(s, ch.uuid, value)
+        operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value, status = status)) {
+            if (success) handleData(s, ch.uuid, value)
         }
     }
 
@@ -695,11 +672,19 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         _state.update {
             it.copy(
                 connection = ConnectionState.CONNECTED,
-                // A startup timeout occurred before onQuarantined could publish the warning.
-                telemetryDegraded = it.telemetryDegraded || s.gatt?.let(operations::hasTimedOut) == true,
+                // During initialization, the queue can gain or drain tombstones before readiness.
+                telemetryDegraded = s.gatt?.let(operations::hasTimedOut) == true,
             )
         }
         if (!ready(s)) return
+        val connected = _state.value
+        scope.launch {
+            try {
+                profileMutations.recordConnection(connected)
+            } catch (e: java.io.IOException) {
+                Log.e(TAG, "Cannot record successful connection", e)
+            }
+        }
         if (powerLimitNeedsEnforcement(beforeConnected, _state.value)) enforcePowerLimit()
         val rgb = pendingRgb
         pendingRgb = null
@@ -717,7 +702,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private suspend fun enqueueWrite(
         s: Session,
         ch: BluetoothGattCharacteristic,
-        value: ByteArray,
+        value: () -> ByteArray?,
         beforeWrite: () -> Unit = {},
         fresh: () -> Boolean = { true },
         poisonOnTimeout: Boolean = true,
@@ -725,12 +710,17 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     ): Boolean {
         val g = s.gatt ?: return false
         if (!writable(ch)) return false
+        var payload: ByteArray? = null
         return operations.execute(g, ch, GattOperationQueue.Kind.WRITE, OP_TIMEOUT_MS,
             isCurrent = { owns(s) && s.characteristics[ch.uuid] === ch && fresh() },
+            canStart = {
+                payload = value()
+                payload != null
+            },
             start = {
                 beforeWrite()
                 @Suppress("DEPRECATION")
-                ch.value = value
+                ch.value = checkNotNull(payload)
                 ch.writeType = if (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE != 0) {
                     BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
                 } else BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
@@ -762,7 +752,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             val command = command(Control.RGB, CoolerBleConstants.LIGHT_CONTROL_UUID) ?: return@launch
             executeCommand(
                 command,
-                CoolerBleConstants.defaultLightCommand(),
+                { CoolerBleConstants.defaultLightCommand() },
                 readBackAfterWrite = false,
                 writePoisonOnTimeout = false,
                 writeQuarantineOnTimeout = false,
@@ -951,12 +941,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         if (update?.temperatureReported == true) s.lastTempUpdateMs = SystemClock.elapsedRealtime()
         val committed = confirmedConfigurationState(previous, uuid, update)
         _state.value = committed
-        if (uuid == CoolerBleConstants.LIGHT_CONTROL_UUID && update == null &&
-            value.isNotEmpty() && LightEffect.fromCode(value[0]) == null
+        if (update?.unknownLightMode == true) maybeSendDefaultLight(s)
+        if (update?.temperatureReported == true || uuid == CoolerBleConstants.LIGHT_CONTROL_UUID ||
+            update?.configurationUuid == CoolerBleConstants.LIGHT_CONTROL_UUID
         ) {
-            maybeSendDefaultLight(s)
-        }
-        if (update?.temperatureReported == true || uuid == CoolerBleConstants.LIGHT_CONTROL_UUID) {
             // Even an unchanged temperature report extends the watchdog deadline.
             s.telemetryChanges.value++
         }
@@ -973,40 +961,26 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
      * 再写 0x1012 只会和固件抢控制权(官方也没有在 UI 上展示这条档位限制)。
      */
     private fun enforcePowerLimit() {
-        val state = _state.value
-        val maxRaw = state.fanRawLimit ?: return
         val s = session ?: return
         scope.launch {
-            // A charger limit is safety policy, not a newer user mode request. Serialize it with mode
-            // transitions, including an accepted ON that telemetry has not reported yet.
-            s.modeCommands.enforceOff(
+            // A charger limit is safety policy, not a newer user mode request.
+            val boostOff = s.modeCommands.enforceOff(
                 mode = Mode.BOOST,
                 isCurrent = { ready(s) && _state.value.powerLimited },
-                reportedOn = { _state.value.boostOn },
+                reportedState = { reportedMode(s, Mode.BOOST) },
                 writeOff = { safetyFresh ->
-                    modeCommand(Mode.BOOST)?.let {
-                        executeCommand(it, byteArrayOf(0), additionalFresh = safetyFresh)
+                    modeCommand(Mode.BOOST, on = false)?.let {
+                        executeCommand(it, { modePayload(Mode.BOOST, false) }, additionalFresh = safetyFresh)
                     }
                 },
             )
+            if (!boostOff || !ready(s)) return@launch
+            val pending = s.pendingFanRequest
+            // A manual request still waiting for its first attempt will apply the latest limit itself.
+            if (pending !is FanWriteRequest.Manual || s.fanWriteStarted) {
+                startFanWrite(FanWriteRequest.Limit(pending?.manualTarget))
+            }
         }
-        val type = state.deviceType ?: return
-        // Prefer a pending drag target to the read-back value, as with fanGear. If the user reaches
-        // an over-limit value before the limit report arrives, comparing only read-back would miss it.
-        val intendedRaw = state.pendingFanRaw
-            ?: state.pendingFanPercent?.let { CoolerBleConstants.percentageToRaw(it, type) }
-            ?: state.fanRaw ?: return
-        if (intendedRaw <= maxRaw) return
-        // BOOST was disabled above, although its read-back has not arrived. Evaluate the manual-level
-        // gate as if BOOST were off; otherwise the limit event could return here and be lost.
-        if (!state.copy(boostOn = false).manualLevelEnabled) return
-        Log.i(TAG, "Power limit ${state.fanLimit} clamps fan raw $intendedRaw -> $maxRaw")
-        // Do not call the public setFanSpeed here. It would recheck manualLevelEnabled while boostOn
-        // still reads true, swallow this one-time clamp, and provide no later edge to retry it.
-        // The manual gate was already evaluated above. This path only clamps and writes; onMain
-        // is needed because enforcePowerLimit may run from a Binder thread.
-        val percent = CoolerBleConstants.rawToPercentage(maxRaw, type)
-        onMain { writeFanSpeed(percent, enforceManual = false) }
     }
 
     private class Command(
@@ -1016,10 +990,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         val generation: Long,
     )
 
-    private fun command(control: Control, uuid: UUID): Command? {
+    private fun command(control: Control, uuid: UUID, requireConfirmed: Boolean = true): Command? {
         val s = session ?: return null
         if (!ready(s)) return null
-        if (uuid in configurationUuids && !_state.value.hasConfirmedConfiguration(uuid)) return null
+        if (requireConfirmed && uuid in configurationUuids && !_state.value.hasConfirmedConfiguration(uuid)) return null
         val ch = s.characteristics[uuid]?.takeIf(::writable) ?: return null
         val generation = (s.generations[control] ?: 0) + 1
         s.generations[control] = generation
@@ -1032,7 +1006,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     /** No optimistic state: a failed write leaves the last reported/acknowledged value intact. */
     private suspend fun executeCommand(
         command: Command,
-        value: ByteArray,
+        value: () -> ByteArray?,
         debounceMs: Long = 0,
         additionalFresh: () -> Boolean = { true },
         beforeWrite: () -> Unit = {},
@@ -1042,6 +1016,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     ): Boolean {
         val s = command.session
         val compositeFresh = { fresh(command) && additionalFresh() }
+        var attemptedWrite = false
         s.controls.value++
         try {
             if (debounceMs > 0) delay(debounceMs)
@@ -1052,14 +1027,17 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                         s,
                         command.characteristic,
                         value,
-                        beforeWrite = beforeWrite,
+                        beforeWrite = {
+                            attemptedWrite = true
+                            beforeWrite()
+                        },
                         fresh = it,
                         poisonOnTimeout = writePoisonOnTimeout,
                         quarantineOnTimeout = writeQuarantineOnTimeout,
                     )
                 },
                 readBack = {
-                    if (readBackAfterWrite) {
+                    if (readBackAfterWrite && attemptedWrite) {
                         // A GATT write callback confirms delivery only. Read-back remains the configuration source,
                         // and a read-back failure must not end the session.
                         readIfReadable(s, command.characteristic, fresh = it, poisonOnTimeout = false,
@@ -1072,53 +1050,44 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         }
     }
 
-    fun setFanSpeed(percent: Int) = onMain { writeFanSpeed(percent, enforceManual = true) }
+    fun setFanSpeed(percent: Int) = onMain {
+        val type = _state.value.deviceType ?: return@onMain
+        startFanWrite(FanWriteRequest.Manual(CoolerBleConstants.percentageToRaw(percent, type)))
+    }
 
     fun setFanGear(gear: Int) = onMain {
-        if (!_state.value.manualLevelEnabled) return@onMain
         val type = _state.value.deviceType ?: return@onMain
-        val selectedGear = gear.coerceAtMost(_state.value.fanGearLimit ?: type.fanGearCount)
-        writeFanRaw(CoolerBleConstants.gearToRaw(selectedGear, type))
+        startFanWrite(FanWriteRequest.Manual(CoolerBleConstants.gearToRaw(gear, type)))
     }
 
-    fun setFanRaw(raw: Int) = onMain {
-        if (!_state.value.manualLevelEnabled) return@onMain
-        writeFanRaw(raw)
-    }
+    fun setFanRaw(raw: Int) = onMain { startFanWrite(FanWriteRequest.Manual(raw)) }
 
-    /**
-     * 发写风扇百分比(已按限档钳制)。[enforceManual] 为 true 时沿用手动档位闸门(UI/调用方入口);
-     * 为 false 时仅限 enforcePowerLimit 调用——它在调用前已用"破坏神关闭后"的口径评估过闸门,
-     * 这里再查快照会因回读未到而误杀那次一次性的压档。
-     */
-    private fun writeFanSpeed(percent: Int, enforceManual: Boolean) {
-        if (enforceManual && !_state.value.manualLevelEnabled) return
-        val type = _state.value.deviceType ?: return
-        // Convert the power limit to a percentage before clamping. Integer conversion rounds down,
-        // so converting the clamped percentage back to raw cannot exceed the limit.
-        val maxPercent = _state.value.fanRawLimit
-            ?.let { CoolerBleConstants.rawToPercentage(it, type) } ?: 100
-        val clamped = percent.coerceIn(0, maxPercent)
-        writeFanRaw(CoolerBleConstants.percentageToRaw(clamped, type))
-    }
-
-    private fun writeFanRaw(raw: Int) {
+    private fun startFanWrite(request: FanWriteRequest) {
+        val s = session ?: return
+        val state = _state.value
+        val type = state.deviceType ?: return
+        val preview = request.effectiveRaw(state, s.modeCommands.isEnablingMode) ?: return
         val command = command(Control.FAN, CoolerBleConstants.FAN_SPEED_CHARACTERISTIC_UUID) ?: return
-        val type = _state.value.deviceType ?: return
-        val clampedRaw = raw.coerceIn(type.rawMin, type.rawMax)
-        val limitedRaw = _state.value.fanRawLimit?.let { minOf(clampedRaw, it) } ?: clampedRaw
-        val effectiveRaw = CoolerBleConstants.snapToGearRaw(limitedRaw, type)
-        val percent = CoolerBleConstants.rawToPercentage(effectiveRaw, type)
-        _state.update { it.copy(pendingFanPercent = percent, pendingFanRaw = effectiveRaw) }
+        s.pendingFanRequest = request
+        s.fanWriteStarted = false
+        _state.update {
+            it.copy(pendingFanPercent = CoolerBleConstants.rawToPercentage(preview, type), pendingFanRaw = preview)
+        }
         scope.launch {
             try {
-                val payload = if (type.usesJacket6ProFamilyProtocol) {
-                    Jacket6ProProtocol.fanCommand(effectiveRaw)
-                } else byteArrayOf(effectiveRaw.toByte())
-                executeCommand(command, payload, 150)
+                executeCommand(command, value = {
+                    // Debounce and waiting behind another operation may change the mode or limit.
+                    // Plan in the GATT slot, immediately before each attempt.
+                    request.effectiveRaw(_state.value, s.modeCommands.isEnablingMode)?.let { raw ->
+                        if (type.usesJacket6ProFamilyProtocol) Jacket6ProProtocol.fanCommand(raw)
+                        else byteArrayOf(raw.toByte())
+                    }
+                }, debounceMs = 150, beforeWrite = { s.fanWriteStarted = true })
             } finally {
-                if (fresh(command)) _state.update {
-                    it.copy(pendingFanPercent = null, pendingFanRaw = null)
+                if (fresh(command)) {
+                    s.pendingFanRequest = null
+                    s.fanWriteStarted = false
+                    _state.update { it.copy(pendingFanPercent = null, pendingFanRaw = null) }
                 }
             }
         }
@@ -1127,13 +1096,13 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     fun setHallMode(mode: HallMode) = onMain {
         if (_state.value.deviceType?.usesJacket6ProFamilyProtocol != true) return@onMain
         val command = command(Control.COOLING, Jacket6ProProtocol.HALL_UUID) ?: return@onMain
-        scope.launch { executeCommand(command, Jacket6ProProtocol.hallCommand(mode)) }
+        scope.launch { executeCommand(command, { Jacket6ProProtocol.hallCommand(mode) }) }
     }
 
     fun setCooling(on: Boolean) = onMain {
         val command = command(Control.COOLING, CoolerBleConstants.COOLING_SWITCH_UUID) ?: return@onMain
         val value = if (on) CoolerBleConstants.COOLING_SWITCH_ON else CoolerBleConstants.COOLING_SWITCH_OFF
-        scope.launch { executeCommand(command, byteArrayOf(value)) }
+        scope.launch { executeCommand(command, { byteArrayOf(value) }) }
     }
 
     fun setSmart(on: Boolean) = onMain { startSmart(on) }
@@ -1147,14 +1116,45 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         startSmart(on)?.await() ?: false
     }
 
-    private fun modeCommand(mode: Mode): Command? = when (mode) {
-        Mode.SMART -> command(Control.SMART, CoolerBleConstants.AUTO_MODE_CONTROL_UUID)
-        Mode.BOOST -> command(Control.BOOST, CoolerBleConstants.BOOST_CONTROL_UUID)
+    private fun modeCharacteristic(mode: Mode): UUID = when (mode) {
+        Mode.SMART -> CoolerBleConstants.AUTO_MODE_CONTROL_UUID
+        Mode.BOOST -> CoolerBleConstants.BOOST_CONTROL_UUID
+    }
+
+    private fun reportedMode(s: Session, mode: Mode): ReportedState {
+        val uuid = modeCharacteristic(mode)
+        val state = _state.value
+        val on = if (mode == Mode.SMART) state.smartOn else state.boostOn
+        return when {
+            uuid !in s.characteristics -> ReportedState.ABSENT
+            !state.hasConfirmedConfiguration(uuid) -> ReportedState.UNKNOWN
+            on -> ReportedState.ON
+            else -> ReportedState.OFF
+        }
+    }
+
+    private fun modePayload(mode: Mode, on: Boolean): ByteArray {
+        if (_state.value.deviceType?.usesJacket6ProFamilyProtocol == true) {
+            return when (mode) {
+                Mode.SMART -> Jacket6ProProtocol.autoCommand(on)
+                Mode.BOOST -> Jacket6ProProtocol.overClockingCommand(on)
+            }
+        }
+        return when (mode) {
+            Mode.SMART -> byteArrayOf(if (on) CoolerBleConstants.AUTO_MODE_ON else CoolerBleConstants.AUTO_MODE_OFF)
+            Mode.BOOST -> byteArrayOf(if (on) 1 else 0)
+        }
+    }
+
+    private fun modeCommand(mode: Mode, on: Boolean): Command? {
+        val control = if (mode == Mode.SMART) Control.SMART else Control.BOOST
+        // An OFF resolves uncertainty even before the first successful read of this register.
+        return command(control, modeCharacteristic(mode), requireConfirmed = on)
     }
 
     private fun startSmart(on: Boolean) = startMode(Mode.SMART, on)
 
-    private fun startMode(mode: Mode, on: Boolean) = modeCommand(mode)?.let { target ->
+    private fun startMode(mode: Mode, on: Boolean) = modeCommand(mode, on)?.let { target ->
         val coordinator = target.session.modeCommands
         // Register before launching work. A queued ON can already threaten mutual exclusion even when
         // the last reported state is OFF, for example when tile requests arrive concurrently.
@@ -1165,20 +1165,12 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
                 isCurrent = {
                     fresh(target) && (mode != Mode.BOOST || !on || !_state.value.powerLimited)
                 },
-                reportedOn = { if (it == Mode.SMART) _state.value.smartOn else _state.value.boostOn },
+                reportedState = { reportedMode(target.session, it) },
                 write = { writeMode, writeOn, ticketFresh ->
                     // The attached OFF keeps per-control freshness but must not register a new mode ticket;
                     // both writes belong to the original request.
-                    val command = if (writeMode == mode) target else modeCommand(writeMode)
-                    val value = if (_state.value.deviceType?.usesJacket6ProFamilyProtocol == true) {
-                        if (writeMode == Mode.SMART) Jacket6ProProtocol.autoCommand(writeOn)
-                        else Jacket6ProProtocol.overClockingCommand(writeOn)
-                    } else if (writeMode == Mode.SMART) {
-                        byteArrayOf(if (writeOn) CoolerBleConstants.AUTO_MODE_ON else CoolerBleConstants.AUTO_MODE_OFF)
-                    } else {
-                        byteArrayOf(if (writeOn) 1 else 0)
-                    }
-                    command?.let { executeCommand(it, value, additionalFresh = ticketFresh) }
+                    val command = if (writeMode == mode) target else modeCommand(writeMode, writeOn)
+                    command?.let { executeCommand(it, { modePayload(writeMode, writeOn) }, additionalFresh = ticketFresh) }
                 },
             )
         }
@@ -1202,7 +1194,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             if (on) CoolerBleConstants.PROTECTION_FLAG_ON else CoolerBleConstants.PROTECTION_FLAG_OFF,
             0, CoolerBleConstants.PROTECTION_HIGH_DEFAULT, CoolerBleConstants.PROTECTION_LOW_DEFAULT,
         )
-        scope.launch { executeCommand(command, value) }
+        scope.launch { executeCommand(command, { value }) }
     }
 
     fun setRGB(config: RGBConfig) = onMain {
@@ -1223,7 +1215,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             return
         }
         scope.launch {
-            val ok = executeCommand(command, request.config.toCommand(), 200, beforeWrite = {
+            val ok = executeCommand(command, { request.config.toCommand() }, 200, beforeWrite = {
                 // Capture at platform dispatch, after queue/debounce waits but before any
                 // post-write notification (including one arriving during the callback gap).
                 _rgbWriteState.update { current ->
@@ -1241,7 +1233,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     /** Reset transport and published state without destroying the reusable process scope. */
     fun release() = onMain {
-        connectionRequests.invalidate()
+        connectionRequests.releaseTransport()
         stopScanInternal()
         disconnectInternal()
         _state.value = CoolerLiveState(connection = ConnectionState.DISCONNECTED)

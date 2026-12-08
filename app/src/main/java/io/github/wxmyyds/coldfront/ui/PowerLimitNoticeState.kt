@@ -16,8 +16,8 @@ internal data class PowerLimitNoticeState(
         }
 
     /** Call this after normalization and before rendering the notice. */
-    fun shouldShow(powerLimited: Boolean, limit: Int?): Boolean =
-        powerLimited && limit != null && acknowledgedLimit != limit
+    fun shouldShow(powerLimited: Boolean, limit: Int?, isPageActive: Boolean): Boolean =
+        isPageActive && powerLimited && limit != null && acknowledgedLimit != limit
 }
 
 internal val PowerLimitNoticeStateSaver = listSaver<PowerLimitNoticeState, Any?>(

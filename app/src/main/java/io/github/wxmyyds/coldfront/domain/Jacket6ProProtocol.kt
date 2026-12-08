@@ -76,11 +76,9 @@ object Jacket6ProProtocol {
         if (value.size < 2) return null
         val payload = value.copyOfRange(1, value.size)
         return when (value[0].toInt() and 0xFF) {
-            0x01 -> payload.firstOrNull()?.let { hallUpdate(state, it) }
-            0x02 -> payload.firstOrNull()?.let { fanUpdate(state, it) }
-            0x03 -> RGBConfig.fromNotification(payload, state.rgb)?.let {
-                CoolerTelemetryReducer.Update(state.copy(rgb = it))
-            }
+            0x01 -> CoolerTelemetryReducer.reduce(state, HALL_UUID, payload)
+            0x02 -> CoolerTelemetryReducer.reduce(state, FAN_UUID, payload)
+            0x03 -> CoolerTelemetryReducer.reduce(state, LIGHT_UUID, payload)
             0x04 -> CoolerTelemetryParser.temperatureWithoutCalibration(payload)?.let {
                 CoolerTelemetryReducer.Update(
                     state.copy(temperatureC = it),

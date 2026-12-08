@@ -1,5 +1,7 @@
 package io.github.wxmyyds.coldfront.service
 
+import io.github.wxmyyds.coldfront.ble.ConnectionRequests
+import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
@@ -19,6 +21,13 @@ internal suspend fun Flow<CoolerProfile?>.collectTargetInvalidations(
         val startId = latestStartId()
         if (saved == null && startId > 0) enqueueValidation(startId)
     }
+}
+
+/** The version belongs to the tile click and survives Intent delivery and queueing. */
+internal data class AutoStartRequest(val profileId: String, val connectionRequestVersion: Long) {
+    suspend fun persistIfCurrent(profiles: ProfileRepository, requests: ConnectionRequests): CoolerProfile? =
+        profiles.setServiceProfile(profileId) { requests.isCurrent(connectionRequestVersion) }
+            ?.takeIf { requests.isCurrent(connectionRequestVersion) }
 }
 
 /** Capture the address and connection session before a UI or tile action can suspend. */

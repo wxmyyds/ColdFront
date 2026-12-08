@@ -8,42 +8,72 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
+import java.io.IOException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import java.io.IOException
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 private val Context.profileDataStore by preferencesDataStore(name = "cooler_profiles")
 
+// Serialize service intent with recovery reads and profile mutations across repository instances.
+private val serviceProfileMutations = Mutex()
+
+/** One UI publication of the profile list and its startup default. */
+data class ProfileSnapshot(
+    val profiles: List<CoolerProfile>,
+    val defaultProfile: CoolerProfile?,
+    // An absent default key is readable even before the first successful document decode.
+    val profilesLoaded: Boolean,
+)
+
 /** Profile mutations and their references are committed in one DataStore transaction. */
-class ProfileRepository internal constructor(private val dataStore: DataStore<Preferences>) {
+class ProfileRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val decodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
     constructor(context: Context) : this(context.applicationContext.profileDataStore)
 
-    /** Strict reads still fail on corrupt data; observers opt into per-snapshot recovery below. */
-    val profiles: Flow<List<CoolerProfile>> = observeProfiles { throw it }
+    /**
+     * A broken document retains the last valid list and selection. Clearing the independent
+     * default key is visible even during corruption. Read retries retain the same snapshot state.
+     */
+    fun observeProfileSnapshot(reportError: (IOException) -> Unit): Flow<ProfileSnapshot> = flow {
+        var last: ProfileSnapshot? = null
+        var decodeErrorReported = false
+        dataStore.data.retryStorageReads(reportError).collect { prefs ->
+            val defaultId = prefs[KEY_DEFAULT]
+            val profiles = try {
+                decodeProfiles(prefs)
+            } catch (failure: IOException) {
+                if (!decodeErrorReported) {
+                    decodeErrorReported = true
+                    reportError(failure)
+                }
+                if (defaultId == null) {
+                    val snapshot = last?.copy(defaultProfile = null)
+                        ?: ProfileSnapshot(emptyList(), defaultProfile = null, profilesLoaded = false)
+                    last = snapshot
+                    emit(snapshot)
+                }
+                return@collect
+            }
+            decodeErrorReported = false
+            val snapshot = ProfileSnapshot(profiles, profiles.firstOrNull { it.id == defaultId }, profilesLoaded = true)
+            last = snapshot
+            emit(snapshot)
+        }
+    }.distinctUntilChanged()
 
-    /** Explicit service intent only: old active profiles never implicitly enable auto service. */
-    val serviceProfile: Flow<CoolerProfile?> = observeServiceProfile { throw it }
-
-    /** Startup default only: the most recently connected profile never becomes an implicit target. */
-    val defaultProfile: Flow<CoolerProfile?> = observeDefaultProfile { throw it }
-
-    /** Retain the last good list on decode failure and wait for the next DataStore snapshot. */
-    fun observeProfiles(reportError: (IOException) -> Unit): Flow<List<CoolerProfile>> =
-        dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
-            ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-        }.distinctUntilChanged()
-
-    /** Decode failures are not OFF; explicitly clearing the reference still emits null at once. */
+    /** Explicit service intent only. Decode failures retain it; clearing the reference emits OFF. */
     fun observeServiceProfile(reportError: (IOException) -> Unit): Flow<CoolerProfile?> =
         dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
             referencedProfile(prefs, KEY_SERVICE)
-        }.distinctUntilChanged()
-
-    /** Missing references are independent of the profile document, including a corrupt document. */
-    fun observeDefaultProfile(reportError: (IOException) -> Unit): Flow<CoolerProfile?> =
-        dataStore.data.decodeStorageSnapshots(reportError) { prefs ->
-            referencedProfile(prefs, KEY_DEFAULT)
         }.distinctUntilChanged()
 
     /**
@@ -51,10 +81,10 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
      * Invalid or not-yet-connected states do not access storage. Existing user settings survive;
      * active identity wins a duplicate merge, otherwise the oldest known identity is retained.
      */
-    suspend fun recordConnection(state: CoolerLiveState): CoolerProfile? {
-        if (!state.isConnected) return null
-        val type = state.deviceType ?: return null
-        val address = normalizeMacAddress(state.deviceAddress) ?: return null
+    suspend fun recordConnection(state: CoolerLiveState): CoolerProfile? = serviceProfileMutations.withLock {
+        if (!state.isConnected) return@withLock null
+        val type = state.deviceType ?: return@withLock null
+        val address = normalizeMacAddress(state.deviceAddress) ?: return@withLock null
         var recorded: CoolerProfile? = null
         dataStore.edit { prefs ->
             val document = ProfileJson.parse(prefs[KEY_PROFILES])
@@ -96,10 +126,10 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
             }
             recorded = profile
         }
-        return recorded
+        recorded
     }
 
-    suspend fun delete(id: String): CoolerProfile? {
+    suspend fun delete(id: String): CoolerProfile? = serviceProfileMutations.withLock {
         var removed: CoolerProfile? = null
         dataStore.edit { prefs ->
             val document = ProfileJson.parse(prefs[KEY_PROFILES])
@@ -111,14 +141,16 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
             if (prefs[KEY_SERVICE] == id) prefs.remove(KEY_SERVICE)
             if (prefs[KEY_DEFAULT] == id) prefs.remove(KEY_DEFAULT)
         }
-        return removed
+        removed
     }
 
     /** Read both the selected ID and the profile array from exactly one preferences snapshot. */
     suspend fun loadActiveProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_ACTIVE)
 
-    /** Missing, deleted or unsupported service targets are OFF, not an active-profile fallback. */
-    suspend fun loadServiceProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_SERVICE)
+    /** Missing or deleted service targets are OFF. Wait for any in-flight start to settle. */
+    suspend fun loadServiceProfile(): CoolerProfile? = serviceProfileMutations.withLock {
+        referencedProfile(dataStore.data.first(), KEY_SERVICE)
+    }
 
     /** Missing, deleted or unsupported startup targets are OFF, not a last-connected fallback. */
     suspend fun loadDefaultProfile(): CoolerProfile? = referencedProfile(dataStore.data.first(), KEY_DEFAULT)
@@ -141,29 +173,48 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
         }
     }
 
+    suspend fun setServiceProfile(id: String, isCurrent: () -> Boolean = { true }): CoolerProfile? =
+        updateServiceProfile(id, isCurrent)?.profile
+
+    suspend fun clearServiceProfile(isCurrent: () -> Boolean = { true }): Boolean =
+        updateServiceProfile(null, isCurrent) != null
+
+    private data class ServiceProfileUpdate(val profile: CoolerProfile?)
+
     /**
-     * Validate and persist desired service intent atomically. Disabling remains possible even if
-     * the profile JSON is corrupt: clearing this independent key never overwrites that document.
+     * Admit the intent at its last version check inside the serialized transaction. After this
+     * point, a later durable intent may replace it, but a transport-only request cannot opt out.
+     * [isCurrent] may run on the DataStore dispatcher; it must only read the request version.
      */
-    suspend fun setServiceProfile(id: String?) {
-        dataStore.edit { prefs ->
-            if (id == null) {
-                prefs.remove(KEY_SERVICE)
-            } else {
-                val profiles = ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-                if (profiles.none { it.id == id }) {
-                    throw IOException("Service profile does not exist or is unsupported: $id")
+    private suspend fun updateServiceProfile(id: String?, isCurrent: () -> Boolean): ServiceProfileUpdate? =
+        serviceProfileMutations.withLock {
+            if (!isCurrent()) return@withLock null
+            var admitted: ServiceProfileUpdate? = null
+            dataStore.edit { prefs ->
+                if (!isCurrent()) return@edit
+                if (id == null) {
+                    prefs.remove(KEY_SERVICE)
+                    admitted = ServiceProfileUpdate(null)
+                } else {
+                    val profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
+                        it.id == id && it.deviceType.supportsAutoMode
+                    } ?: throw IOException("Service profile does not exist or is unsupported: $id")
+                    if (!isCurrent()) return@edit
+                    prefs[KEY_SERVICE] = id
+                    admitted = ServiceProfileUpdate(profile)
                 }
-                prefs[KEY_SERVICE] = id
             }
+            admitted
         }
+
+    private suspend fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
+        val id = prefs[key] ?: return null
+        return decodeProfiles(prefs).firstOrNull { it.id == id }
     }
 
-    private fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
-        val id = prefs[key] ?: return null
-        val profiles = ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-        return profiles.firstOrNull { it.id == id }
-    }
+    // DataStore reads asynchronously, but consumers decode snapshots in their own context.
+    private suspend fun decodeProfiles(prefs: Preferences): List<CoolerProfile> =
+        withContext(decodeDispatcher) { ProfileJson.parse(prefs[KEY_PROFILES]).profiles }
 
     companion object {
         private val KEY_PROFILES = stringPreferencesKey("profiles_json")

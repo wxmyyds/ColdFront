@@ -5,6 +5,9 @@ import io.github.wxmyyds.coldfront.domain.ConnectionState
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -71,6 +74,13 @@ class ConnectionNavigationTest {
         assertFalse(shouldLeaveScanOnConnection(ready, discovering, isScanDestination = true))
         assertTrue(shouldLeaveScanOnConnection(discovering, ready, isScanDestination = true))
         assertEquals(ready, connectionNavigationKey(connected.copy(temperatureC = 27f, fanPercent = 70)))
+    }
+
+    @Test
+    fun `navigation stream skips telemetry but retains a new connection session`() = runTest {
+        val replacement = connected.copy(connectionSessionId = 2L)
+        val states = flowOf(connected, connected.copy(temperatureC = 30f, fanPercent = 50), replacement)
+        assertEquals(listOf(connectionNavigationKey(connected), connectionNavigationKey(replacement)), states.navigationKeys().toList())
     }
 
     @Test
