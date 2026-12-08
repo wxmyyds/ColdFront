@@ -25,6 +25,7 @@ import io.github.wxmyyds.coldfront.ui.component.SegmentedDropdownRow
 import io.github.wxmyyds.coldfront.ui.component.SegmentedGroup
 import io.github.wxmyyds.coldfront.ui.component.SegmentedRow
 import io.github.wxmyyds.coldfront.ui.component.SegmentedSwitchRow
+import io.github.wxmyyds.coldfront.ui.component.segmentedRowColors
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.data.PaletteStyles
 
@@ -160,6 +161,7 @@ private fun DefaultDeviceSetting(vm: CoolerViewModel) {
         options = options,
         selected = snapshot?.defaultProfile,
         enabled = loaded,
+        colors = segmentedRowColors(dimWhenDisabled = false),
         onSelect = { vm.setDefaultDevice(it?.id) },
         optionLabel = { profile ->
             if (!loaded) "—" else profile?.displayName ?: strings.settingsDefaultDeviceOff

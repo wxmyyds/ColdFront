@@ -125,11 +125,12 @@ class MainActivity : ComponentActivity() {
             StartupPlaceholder()
             return
         }
+        val drawn = rememberFirstDrawn()
         CompositionLocalProvider(LocalStrings provides strings) {
             RedmagicCoolerTheme(readyTheme) {
                 SystemBarAppearance(readyTheme.dark)
-                StartupActions(vm)
-                AppNav(vm, settings)
+                StartupActions(vm, drawn)
+                AppNav(vm, settings, drawn)
                 ReportDrawn()
             }
         }
@@ -162,17 +163,22 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun StartupActions(vm: CoolerViewModel) {
+    private fun rememberFirstDrawn(): Boolean {
         var drawn by remember { mutableStateOf(false) }
-        var requested by rememberSaveable { mutableStateOf(false) }
-        var resolved by rememberSaveable { mutableStateOf(false) }
-        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            resolved = true
-        }
         DisposableEffect(fullyDrawnReporter) {
             val callback: () -> Unit = { drawn = true }
             fullyDrawnReporter.addOnReportDrawnListener(callback)
             onDispose { fullyDrawnReporter.removeOnReportDrawnListener(callback) }
+        }
+        return drawn
+    }
+
+    @Composable
+    private fun StartupActions(vm: CoolerViewModel, drawn: Boolean) {
+        var requested by rememberSaveable { mutableStateOf(false) }
+        var resolved by rememberSaveable { mutableStateOf(false) }
+        val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            resolved = true
         }
         LaunchedEffect(drawn, resolved) {
             if (!drawn) return@LaunchedEffect
@@ -228,6 +234,7 @@ private fun MainPage(
     vm: CoolerViewModel,
     settings: AppSettings,
     isActive: Boolean,
+    precomposeNeighbors: Boolean,
     tabs: TopLevelPagerState,
     onOpenScan: () -> Unit,
     onOpenAbout: () -> Unit,
@@ -244,6 +251,7 @@ private fun MainPage(
             vm = vm,
             settings = settings,
             isActive = isActive,
+            precomposeNeighbors = precomposeNeighbors,
             tabs = tabs,
             onOpenScan = onOpenScan,
             onOpenAbout = onOpenAbout,
@@ -258,7 +266,7 @@ private data class TabItem(
 )
 
 @Composable
-private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
+private fun AppNav(vm: CoolerViewModel, settings: AppSettings, drawn: Boolean) {
     val nav = rememberNavController<AppRoute>(AppRoute.Main)
     val strings = LocalStrings.current
     val current = nav.backStack.lastOrNull()
@@ -406,6 +414,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                                 vm = vm,
                                 settings = settings,
                                 isActive = topLevelIsCurrent,
+                                precomposeNeighbors = drawn && topLevelIsCurrent,
                                 tabs = tabs,
                                 onOpenScan = { open(AppRoute.Scan) },
                                 onOpenAbout = { open(AppRoute.About) },
