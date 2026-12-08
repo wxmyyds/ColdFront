@@ -36,19 +36,21 @@ internal class TopLevelPagerState(pageCount: Int, initialTab: Int) {
         slide == null && !pager.isScrollInProgress && tabAt(pager.settledPage) == tab
 
     suspend fun select(tab: Int) = with(pager) {
-        if (slide?.to == tab || (!isScrollInProgress && currentPage == tab)) return@with
+        if (slide?.to == tab || (!isScrollInProgress && currentPage == tab && currentPageOffsetFraction == 0f)) return@with
         scroll(MutatePriority.PreventUserInput) {
             val move = TabSlide(currentPage, tab)
             if (move.from == move.to) {
-                updateCurrentPage(tab)
+                if (currentPageOffsetFraction != 0f) updateCurrentPage(tab)
                 return@scroll
             }
+            val remapped = move.destinationSlot != move.to
             slide = move
-            order = move.order(canonicalOrder.size)
+            if (remapped) order = move.order(canonicalOrder.size)
             var completed = false
             try {
                 updateTargetPage(move.destinationSlot)
-                updateCurrentPage(move.from)
+                // Rebind keys when remapping; an aligned adjacent slide needs no initial snap.
+                if (remapped || currentPageOffsetFraction != 0f) updateCurrentPage(move.from)
                 val distance = (move.destinationSlot - move.from) * layoutInfo.pageSize.toFloat()
                 var consumed = 0f
                 animate(0f, distance, animationSpec = tween(300, easing = FastOutSlowInEasing)) { value, _ ->
@@ -59,8 +61,10 @@ internal class TopLevelPagerState(pageCount: Int, initialTab: Int) {
                 if (slide === move) {
                     val settledTab = if (completed) move.to else tabAt(currentPage)
                     // Restore and remeasure together; never draw the old slot with canonical content.
-                    order = canonicalOrder
-                    updateCurrentPage(settledTab)
+                    if (remapped) order = canonicalOrder
+                    if (remapped || currentPage != settledTab || currentPageOffsetFraction != 0f) {
+                        updateCurrentPage(settledTab)
+                    }
                     updateTargetPage(settledTab)
                     slide = null
                 }
