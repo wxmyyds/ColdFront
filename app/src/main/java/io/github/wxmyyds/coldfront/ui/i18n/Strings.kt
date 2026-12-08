@@ -59,6 +59,9 @@ interface AppStrings {
 
     // —— 设置页 ——
     val settingsTitle: String
+    val settingsGroupPersonalization: String
+    val settingsGroupGeneral: String
+    val settingsGroupOther: String
     val settingsDynamicColor: String
     val settingsDynamicColorDesc: String
     val settingsThemeMode: String
@@ -217,6 +220,9 @@ object ZhStrings : AppStrings {
     override val devicesLastSeen = "上次使用:%s"
 
     override val settingsTitle = "设置"
+    override val settingsGroupPersonalization = "个性化"
+    override val settingsGroupGeneral = "通用"
+    override val settingsGroupOther = "其他"
     override val settingsDynamicColor = "动态取色"
     override val settingsDynamicColorDesc = "跟随系统壁纸配色"
     override val settingsThemeMode = "主题模式"
@@ -368,6 +374,9 @@ object EnStrings : AppStrings {
     override val devicesLastSeen = "Last used: %s"
 
     override val settingsTitle = "Settings"
+    override val settingsGroupPersonalization = "Personalization"
+    override val settingsGroupGeneral = "General"
+    override val settingsGroupOther = "Other"
     override val settingsDynamicColor = "Dynamic color"
     override val settingsDynamicColorDesc = "Follow system wallpaper"
     override val settingsThemeMode = "Theme mode"

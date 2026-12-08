@@ -15,8 +15,6 @@ import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,8 +33,6 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -230,7 +226,7 @@ private fun MainPage(
     vm: CoolerViewModel,
     settings: AppSettings,
     isActive: Boolean,
-    pagerState: PagerState,
+    tabs: TopLevelPagerState,
     onOpenScan: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
@@ -246,7 +242,7 @@ private fun MainPage(
             vm = vm,
             settings = settings,
             isActive = isActive,
-            pagerState = pagerState,
+            tabs = tabs,
             onOpenScan = onOpenScan,
             onOpenAbout = onOpenAbout,
         )
@@ -322,18 +318,16 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
             ) { strings.navSettings },
         )
     }
-    // Keep the saveable pager state above NavDisplay so it also survives visits to detail routes.
-    val pagerState = rememberPagerState { items.size }
+    // Save the logical tab above NavDisplay; temporary slots must never be restored.
+    val tabs = rememberTopLevelPagerState(items.size)
     val pageScope = rememberCoroutineScope()
     val navigateToTab: (Int) -> Unit = { index ->
-        pageScope.launch {
-            pagerState.animateScrollToPage(index, animationSpec = tween(300, easing = FastOutSlowInEasing))
-        }
+        pageScope.launch { tabs.select(index) }
     }
     val open: (AppRoute) -> Unit = { route ->
         if (nav.backStack.lastOrNull() != route) {
             // Finish at the intended tab before the detail transition takes over.
-            if (pagerState.isScrollInProgress) pagerState.requestScrollToPage(pagerState.targetPage)
+            tabs.finishScroll()
             nav.push(route)
         }
     }
@@ -354,7 +348,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                         ),
                     ) {
                         items.forEachIndexed { index, item ->
-                            val itemSelected = pagerState.targetPage == index
+                            val itemSelected = tabs.selectedTab == index
                             NavigationBarItem(
                                 selected = itemSelected,
                                 onClick = { navigateToTab(index) },
@@ -379,7 +373,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         items.forEachIndexed { index, item ->
-                            val itemSelected = pagerState.targetPage == index
+                            val itemSelected = tabs.selectedTab == index
                             NavigationRailItem(
                                 selected = itemSelected,
                                 onClick = { navigateToTab(index) },
@@ -405,32 +399,24 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
                     ),
                 ) {
                     entry<AppRoute.Main> {
+                        val page = @Composable {
+                            MainPage(
+                                vm = vm,
+                                settings = settings,
+                                isActive = topLevelIsCurrent,
+                                tabs = tabs,
+                                onOpenScan = { open(AppRoute.Scan) },
+                                onOpenAbout = { open(AppRoute.About) },
+                            )
+                        }
                         if (useRail) {
                             Row(Modifier.fillMaxSize()) {
-                                Box(Modifier.weight(1f).fillMaxHeight()) {
-                                    MainPage(
-                                        vm = vm,
-                                        settings = settings,
-                                        isActive = topLevelIsCurrent,
-                                        pagerState = pagerState,
-                                        onOpenScan = { open(AppRoute.Scan) },
-                                        onOpenAbout = { open(AppRoute.About) },
-                                    )
-                                }
+                                Box(Modifier.weight(1f).fillMaxHeight()) { page() }
                                 chrome()
                             }
                         } else {
                             Column(Modifier.fillMaxSize()) {
-                                Box(Modifier.weight(1f).fillMaxWidth()) {
-                                    MainPage(
-                                        vm = vm,
-                                        settings = settings,
-                                        isActive = topLevelIsCurrent,
-                                        pagerState = pagerState,
-                                        onOpenScan = { open(AppRoute.Scan) },
-                                        onOpenAbout = { open(AppRoute.About) },
-                                    )
-                                }
+                                Box(Modifier.weight(1f).fillMaxWidth()) { page() }
                                 chrome()
                             }
                         }

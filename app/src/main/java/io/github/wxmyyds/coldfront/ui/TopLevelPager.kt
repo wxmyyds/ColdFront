@@ -2,7 +2,6 @@ package io.github.wxmyyds.coldfront.ui
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import io.github.wxmyyds.coldfront.data.AppSettings
@@ -13,17 +12,19 @@ internal fun TopLevelPager(
     vm: CoolerViewModel,
     settings: AppSettings,
     isActive: Boolean,
-    pagerState: PagerState,
+    tabs: TopLevelPagerState,
     onOpenScan: () -> Unit,
     onOpenAbout: () -> Unit,
 ) {
     HorizontalPager(
-        state = pagerState,
+        state = tabs.pager,
         modifier = Modifier.fillMaxSize(),
         userScrollEnabled = isActive,
-    ) { index ->
-        val isPageActive = isActive && pagerState.settledPage == index && !pagerState.isScrollInProgress
-        when (index) {
+        key = tabs::tabAt,
+    ) { slot ->
+        val tab = tabs.tabAt(slot)
+        val isPageActive = isActive && tabs.isSettled(tab)
+        when (tab) {
             0 -> HomeScreen(vm, isPageActive = isPageActive, onAddDevice = onOpenScan)
             1 -> DevicesScreen(vm, isPageActive = isPageActive, onAddDevice = onOpenScan)
             2 -> RGBControlScreen(vm, isPageActive = isPageActive, onConnect = onOpenScan)

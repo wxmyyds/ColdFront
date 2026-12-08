@@ -25,13 +25,7 @@ import io.github.wxmyyds.coldfront.ui.component.SegmentedSwitchRow
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.data.PaletteStyles
 
-/**
- * 设置页(MD3E 分段选项列表):
- * - 外观组 = 动态取色开关行 + 「主题模式」下拉行；
- * - 通用设置、连接默认设备与关于入口分别成组。
- * 三档主题、三档语言都收成一行 + 下拉菜单：选项本身没有需要常驻展示的信息，
- * 铺成多行只是把页面拉长。
- */
+/** 设置页按个性化、通用和其他划分，组内选项共用分段样式。 */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Unit) {
@@ -72,8 +66,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
             contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "appearance") {
-                SegmentedGroup {
+            item(key = "personalization") {
+                SegmentedGroup(title = strings.settingsGroupPersonalization) {
                     item(key = "dynamicColor") {
                         SegmentedSwitchRow(
                             title = strings.settingsDynamicColor,
@@ -125,8 +119,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                 }
             }
 
-            item(key = "predictiveBack") {
-                SegmentedGroup {
+            item(key = "general") {
+                SegmentedGroup(title = strings.settingsGroupGeneral) {
                     item(key = "predictiveBack") {
                         SegmentedSwitchRow(
                             title = strings.settingsPredictiveBack,
@@ -136,34 +130,22 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                             leadingContent = { RowIcon(R.drawable.materialsymbols_ic_swipe_rounded_filled) },
                         )
                     }
-                }
-            }
-
-            if (snapshot != null) {
-                item(key = "defaultDevice") {
-                    SegmentedGroup {
-                        item(key = "defaultDevice") {
-                            SegmentedDropdownRow(
-                                title = strings.settingsDefaultDevice,
-                                summary = strings.settingsDefaultDeviceDesc,
-                                options = defaultDeviceOptions,
-                                selected = defaultDeviceId,
-                                onSelect = vm::setDefaultDevice,
-                                // 档案删除后选中值会变成 null，不会显示已删除设备。
-                                optionLabel = { id ->
-                                    id?.let { profileId ->
-                                        profiles.firstOrNull { it.id == profileId }?.displayName
-                                    } ?: strings.settingsDefaultDeviceOff
-                                },
-                                leadingContent = { RowIcon(R.drawable.materialsymbols_ic_bluetooth_rounded_filled) },
-                            )
-                        }
+                    item(key = "defaultDevice", visible = snapshot != null) {
+                        SegmentedDropdownRow(
+                            title = strings.settingsDefaultDevice,
+                            summary = strings.settingsDefaultDeviceDesc,
+                            options = defaultDeviceOptions,
+                            selected = defaultDeviceId,
+                            onSelect = vm::setDefaultDevice,
+                            // 档案删除后选中值会变成 null，不会显示已删除设备。
+                            optionLabel = { id ->
+                                id?.let { profileId ->
+                                    profiles.firstOrNull { it.id == profileId }?.displayName
+                                } ?: strings.settingsDefaultDeviceOff
+                            },
+                            leadingContent = { RowIcon(R.drawable.materialsymbols_ic_bluetooth_rounded_filled) },
+                        )
                     }
-                }
-            }
-
-            item(key = "language") {
-                SegmentedGroup {
                     item(key = "language") {
                         SegmentedDropdownRow(
                             title = strings.settingsLanguage,
@@ -179,8 +161,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                 }
             }
 
-            item(key = "about") {
-                SegmentedGroup {
+            item(key = "other") {
+                SegmentedGroup(title = strings.settingsGroupOther) {
                     item(key = "about") {
                         SegmentedRow(
                             title = strings.settingsAbout,
@@ -193,5 +175,4 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
             }
         }
     }
-
 }

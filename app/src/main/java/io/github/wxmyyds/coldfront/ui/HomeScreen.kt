@@ -70,8 +70,8 @@ import io.github.wxmyyds.coldfront.ui.theme.EmphasizedTypography
 import io.github.wxmyyds.coldfront.ui.theme.optionContainerColor
 import kotlin.math.roundToInt
 
-/** 首页内容状态，用于切换已连接、连接中、失败和空闲界面。 */
-private enum class HomeContentState { Connected, Connecting, Failed, Idle }
+/** 首页内容状态；连接失败和未连接共用同一个空闲界面。 */
+private enum class HomeContentState { Connected, Connecting, Idle }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -81,8 +81,7 @@ fun HomeScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Un
     val contentState = when (state.connection) {
         ConnectionState.CONNECTED -> HomeContentState.Connected
         ConnectionState.CONNECTING, ConnectionState.DISCOVERING -> HomeContentState.Connecting
-        ConnectionState.FAILED -> HomeContentState.Failed
-        else -> HomeContentState.Idle
+        ConnectionState.FAILED, ConnectionState.DISCONNECTED, ConnectionState.SCANNING -> HomeContentState.Idle
     }
     val connectedScrollState = rememberScrollState()
     val statusScrollState = rememberScrollState()
@@ -124,7 +123,6 @@ fun HomeScreen(vm: CoolerViewModel, isPageActive: Boolean, onAddDevice: () -> Un
                 ) {
                     when (target) {
                         HomeContentState.Connecting -> ConnectingContent(strings)
-                        HomeContentState.Failed -> FailedContent(strings, onAddDevice)
                         HomeContentState.Idle -> NotConnectedContent(strings, onAddDevice)
                         HomeContentState.Connected -> Unit
                     }
@@ -477,34 +475,6 @@ private fun ConnectingContent(strings: AppStrings) {
     ) {
         LoadingIndicator(Modifier.size(40.dp))
         Text(strings.homeConnecting, style = MaterialTheme.typography.titleLarge)
-    }
-}
-
-@Composable
-private fun FailedContent(strings: AppStrings, onAddDevice: () -> Unit) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            painterResource(R.drawable.materialsymbols_ic_ac_unit_rounded_filled),
-            contentDescription = null,
-            modifier = Modifier.size(64.dp),
-            tint = MaterialTheme.colorScheme.error,
-        )
-        Text(
-            strings.homeConnectionFailed,
-            style = EmphasizedTypography.headlineSmall,
-        )
-        Text(
-            strings.homeRetryHint,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(8.dp))
-        Button(onClick = onAddDevice, shapes = ButtonDefaults.shapes()) {
-            Text(strings.homeGoScan)
-        }
     }
 }
 
