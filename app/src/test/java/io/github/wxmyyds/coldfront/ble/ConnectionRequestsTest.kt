@@ -44,6 +44,14 @@ class ConnectionRequestsTest {
     }
 
     @Test
+    fun `an automatic restore cannot preempt an earlier explicit intent`() {
+        val requests = ConnectionRequests()
+        assertTrue(requests.canRestoreAutomatically())
+        requests.begin(state, address, type)
+        assertFalse(requests.canRestoreAutomatically())
+    }
+
+    @Test
     fun `manual connection followed by failure or disconnect supersedes a suspended profile read`() = runTest {
         for (disconnect in listOf(false, true)) {
             val requests = ConnectionRequests()

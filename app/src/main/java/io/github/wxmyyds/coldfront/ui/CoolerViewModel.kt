@@ -23,10 +23,10 @@ import io.github.wxmyyds.coldfront.service.ManualControlTarget
 import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -40,11 +40,6 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     private val profileRepo = ProfileRepository(app)
     private val settingsRepo = SettingsRepository(app)
     private val storageErrors = Channel<Unit>(Channel.CONFLATED)
-    private val profileMutations = ProfileMutationCoordinator(
-        scope = viewModelScope,
-        record = { profileRepo.recordConnection(it) },
-        delete = profileRepo::delete,
-    )
     val errors: Flow<Unit> = storageErrors.receiveAsFlow()
 
     val liveState = ble.state
@@ -63,10 +58,6 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     val rawDevices = ble.rawDevices
     val scanState = ble.scanState
 
-    // 短暂读取失败时保留上次有效值并重试，不用默认值覆盖已存数据，也不终止持续收集的 StateFlow。
-    private fun <T> Flow<T>.uiState(initial: T): StateFlow<T> =
-        storageStateIn(viewModelScope, initial, ::reportStorageError)
-
     // null 表示还无法确定启动默认设备。列表有独立的就绪标记，随整个快照一起发布。
     val profileSnapshot: StateFlow<ProfileSnapshot?> by lazy(LazyThreadSafetyMode.NONE) {
         profileRepo.observeProfileSnapshot(::reportStorageError)
@@ -80,9 +71,14 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
         connect = ble::connectByAddress,
     )
     // null 表示尚未成功读盘；设置值和加载状态一起更新。
-    val settings: StateFlow<AppSettings?> = settingsRepo.settings.uiState<AppSettings?>(null)
+    private val _settingsReadFailed = MutableStateFlow(false)
+    internal val settingsReadFailed = _settingsReadFailed.asStateFlow()
+    val settings: StateFlow<AppSettings?> = settingsRepo.settings.storageStateIn(viewModelScope, null) { error ->
+        _settingsReadFailed.value = true
+        reportStorageError(error)
+    }
 
-    /** Called once the activity has drawn and any startup permission request has finished. */
+    /** Called after the first real frame when BLE permissions are available. */
     internal fun connectStartupDefault() {
         if (startupAttempted) return
         startupAttempted = true
@@ -104,18 +100,6 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         backgroundResume.attach()
-        viewModelScope.launch {
-            liveState.filter { it.isConnected }
-                .distinctUntilChangedBy { it.connectionSessionId }
-                .collect { state ->
-                    // 所有连接入口都在成功后记录；失败不会新建档案，重新连接时保留已有元数据。
-                    try {
-                        profileMutations.recordConnection(state)
-                    } catch (e: IOException) {
-                        reportStorageError(e)
-                    }
-                }
-        }
     }
 
     private fun reportStorageError(error: IOException) {
@@ -159,6 +143,7 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
             ble.setSmart(true)
             return
         }
+        ble.connectionRequests.invalidate()
         stopAuto(switchToManual = true)
     }
 
@@ -179,14 +164,17 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setBoost(on: Boolean) {
-        if (on && !liveState.value.powerLimited) stopAuto(switchToManual = false)
+        if (on && !liveState.value.powerLimited) {
+            ble.connectionRequests.invalidate()
+            stopAuto(switchToManual = false)
+        }
         // 不在这里排队延迟的 Smart OFF，避免覆盖 Boost 切换。
         ble.setBoost(on)
     }
     fun setOvercoldProtection(on: Boolean) = ble.setOvercoldProtection(on)
     fun setRGB(config: RGBConfig) = ble.setRGB(config)
     fun deleteProfile(id: String) = saveSetting {
-        val deletion = profileMutations.deleteProfile(id) { liveState.value }
+        val deletion = ble.profileMutations.deleteProfile(id) { liveState.value }
         val removed = deletion.profile
         val state = deletion.state
         if (removed != null && removed.macAddress.equals(state.deviceAddress, ignoreCase = true)) {
@@ -197,7 +185,6 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
-        profileMutations.close()
         backgroundResume.detach()
         BleManagerHolder.release(this)
         storageErrors.close()

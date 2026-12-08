@@ -2,6 +2,7 @@ package io.github.wxmyyds.coldfront.service
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.stringPreferencesKey
 import io.github.wxmyyds.coldfront.ble.ConnectionRequests
 import io.github.wxmyyds.coldfront.data.OTHER_MAC
 import io.github.wxmyyds.coldfront.data.ProfileRepository
@@ -68,7 +69,7 @@ class AutoStartRequestTest {
     }
 
     @Test
-    fun `newer disconnect during the disk write restores the previous target or off`() = runTest {
+    fun `newer disconnect during preparation preserves the previous confirmed target or off`() = runTest {
         for (initialTarget in listOf(previous.id, null)) {
             val store = GatedStore(preferences(initialTarget))
             val repository = ProfileRepository(store)
@@ -81,12 +82,14 @@ class AutoStartRequestTest {
 
             assertNull(handled.await())
             assertEquals(initialTarget, repository.loadServiceProfile()?.id)
-            assertEquals(listOf(proposed.id, initialTarget), store.backing.commits.map { it[serviceKey] })
+            assertEquals(listOf(initialTarget), store.backing.commits.map { it[serviceKey] })
+            val restarted = ProfileRepository(TestPreferencesStore(store.backing.snapshot))
+            assertEquals(initialTarget, restarted.loadServiceProfile()?.id)
         }
     }
 
     @Test
-    fun `a queued deletion sees the restored target and is never undone`() = runTest {
+    fun `a queued deletion sees the confirmed target and is never undone`() = runTest {
         for (removed in listOf(previous, proposed)) {
             val store = GatedStore(preferences())
             val repository = ProfileRepository(store)
@@ -114,7 +117,7 @@ class AutoStartRequestTest {
     }
 
     @Test
-    fun `service cancellation waits for a successful write to be undone`() = runTest {
+    fun `service cancellation never promotes a prepared target`() = runTest {
         val store = GatedStore(preferences())
         val repository = ProfileRepository(store)
         val request = tileRequest()
@@ -127,7 +130,7 @@ class AutoStartRequestTest {
 
         assertTrue(command.isCancelled)
         assertEquals(previous, repository.loadServiceProfile())
-        assertEquals(listOf(proposed.id, previous.id), store.backing.commits.map { it[serviceKey] })
+        assertTrue(store.backing.commits.all { it[serviceKey] == previous.id })
     }
 
     @Test
@@ -168,7 +171,8 @@ class AutoStartRequestTest {
         val repository = ProfileRepository(store)
 
         assertEquals(proposed, tileRequest().persistIfCurrent(repository, requests))
-        assertEquals(listOf(proposed.id), backing.commits.map { it[serviceKey] })
+        assertEquals(listOf(previous.id, proposed.id), backing.commits.map { it[serviceKey] })
+        assertEquals(proposed.id, backing.commits.first()[stringPreferencesKey("prepared_service_profile_id")])
     }
 
     private class GatedStore(

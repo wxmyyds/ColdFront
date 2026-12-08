@@ -13,6 +13,9 @@ internal class ConnectionRequests {
 
     fun isCurrent(requestVersion: Long): Boolean = version == requestVersion
 
+    /** Automatic service restoration must not supersede any in-process user intent. */
+    fun canRestoreAutomatically(): Boolean = version == 0L
+
     /** Record even a duplicate intent so suspended background work cannot override it. */
     fun begin(state: CoolerLiveState, address: String, type: CoolerDeviceType): Boolean {
         invalidate()

@@ -31,6 +31,15 @@ class BrowseScanControllerTest {
     }
 
     @Test
+    fun `a preempted browse request starts again even if connecting was not observed`() {
+        controller.reconcile(0L, preemption = 0L)
+        controller.reconcile(0L, preemption = 1L)
+        controller.reconcile(0L, preemption = 1L)
+
+        assertEquals(listOf("start", "stop", "start"), calls)
+    }
+
+    @Test
     fun `blocked browsing stops once and the same request starts once when eligible again`() {
         controller.reconcile(0L)
         controller.reconcile(null)

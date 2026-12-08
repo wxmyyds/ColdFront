@@ -9,18 +9,12 @@ import androidx.datastore.preferences.preferencesDataStore
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import java.io.IOException
-import kotlin.coroutines.ContinuationInterceptor
-import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,7 +22,7 @@ import kotlinx.coroutines.withContext
 private val Context.profileDataStore by preferencesDataStore(name = "cooler_profiles")
 
 // Serialize changes to the service reference across repository instances so deletion and
-// deduplication operate on the final target, including when a start needs a compensating write.
+// deduplication operate on the confirmed target, not on a prepared start.
 private val serviceProfileMutations = Mutex()
 
 /** One UI publication of the profile list and its startup default. */
@@ -146,6 +140,7 @@ class ProfileRepository internal constructor(
             ).toJson()
             if (prefs[KEY_ACTIVE] == id) prefs.remove(KEY_ACTIVE)
             if (prefs[KEY_SERVICE] == id) prefs.remove(KEY_SERVICE)
+            if (prefs[KEY_PREPARED_SERVICE] == id) prefs.remove(KEY_PREPARED_SERVICE)
             if (prefs[KEY_DEFAULT] == id) prefs.remove(KEY_DEFAULT)
         }
         removed
@@ -180,56 +175,35 @@ class ProfileRepository internal constructor(
         }
     }
 
-    /** A stale start leaves the previous service target intact. Clearing does not parse profiles. */
+    /** Only confirmed starts can be recovered. An interrupted prepared write is never read back. */
     suspend fun setServiceProfile(id: String?, isCurrent: () -> Boolean = { true }): CoolerProfile? =
         serviceProfileMutations.withLock {
             if (!isCurrent()) return@withLock null
             if (id == null) {
-                dataStore.edit { it.remove(KEY_SERVICE) }
+                dataStore.edit { prefs ->
+                    prefs.remove(KEY_SERVICE)
+                    prefs.remove(KEY_PREPARED_SERVICE)
+                }
                 return@withLock null
             }
 
-            val requester = currentCoroutineContext()
-            val dispatcher = requester[ContinuationInterceptor] ?: EmptyCoroutineContext
-            // Wait for the commit outcome even if the service is destroyed while DataStore writes.
-            // Carry failures as values across this coroutine boundary to preserve the original exception.
-            val outcome = withContext(NonCancellable) {
-                runCatching {
-                    var previousId: String? = null
-                    var profile: CoolerProfile? = null
-                    dataStore.edit { prefs ->
-                        // ConnectionRequests is Main-confined. Check on the caller's dispatcher
-                        // after any wait for DataStore to invoke this transform.
-                        if (!withContext(dispatcher) { requester.isActive && isCurrent() }) return@edit
-                        profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
-                            it.id == id && it.deviceType.supportsAutoMode
-                        } ?: throw IOException("Service profile does not exist or is unsupported: $id")
-                        previousId = prefs[KEY_SERVICE]
-                        prefs[KEY_SERVICE] = id
-                    }
-                    if (profile != null && (!requester.isActive || !isCurrent())) {
-                        if (previousId != id) undoServiceProfileWrite(id, previousId)
-                        profile = null
-                    }
-                    profile
-                }
-            }
-            val profile = outcome.getOrThrow()
-            requester.ensureActive()
-            profile
-        }
-
-    private suspend fun undoServiceProfileWrite(id: String, previousId: String?) {
-        try {
+            var prepared: CoolerProfile? = null
             dataStore.edit { prefs ->
-                if (prefs[KEY_SERVICE] != id) return@edit
-                if (previousId == null) prefs.remove(KEY_SERVICE)
-                else prefs[KEY_SERVICE] = previousId
+                prepared = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
+                    it.id == id && it.deviceType.supportsAutoMode
+                } ?: throw IOException("Service profile does not exist or is unsupported: $id")
+                prefs[KEY_PREPARED_SERVICE] = id
             }
-        } catch (cause: IOException) {
-            throw IOException("Cannot undo superseded service profile: $id", cause)
+            // Admit on the requesting dispatcher only after preparation has reached disk.
+            // Once admitted, the next transaction is the durable commit, not provisional work.
+            if (!isCurrent()) return@withLock null
+            dataStore.edit { prefs ->
+                check(prefs[KEY_PREPARED_SERVICE] == id)
+                prefs[KEY_SERVICE] = id
+                prefs.remove(KEY_PREPARED_SERVICE)
+            }
+            prepared.takeIf { isCurrent() }
         }
-    }
 
     private suspend fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
         val id = prefs[key] ?: return null
@@ -244,6 +218,7 @@ class ProfileRepository internal constructor(
         private val KEY_PROFILES = stringPreferencesKey("profiles_json")
         private val KEY_ACTIVE = stringPreferencesKey("active_profile_id")
         private val KEY_SERVICE = stringPreferencesKey("service_profile_id")
+        private val KEY_PREPARED_SERVICE = stringPreferencesKey("prepared_service_profile_id")
         private val KEY_DEFAULT = stringPreferencesKey("default_profile_id")
     }
 }

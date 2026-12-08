@@ -47,7 +47,8 @@ class CoolerService : Service() {
         const val ACTION_START_AUTO = "io.github.wxmyyds.coldfront.START_AUTO"
         const val ACTION_STOP = "io.github.wxmyyds.coldfront.STOP"
         const val ACTION_SWITCH_TO_MANUAL = "io.github.wxmyyds.coldfront.SWITCH_TO_MANUAL"
-        const val ACTION_RECONNECT = "io.github.wxmyyds.coldfront.RECONNECT"
+        private const val ACTION_RECONNECT = "io.github.wxmyyds.coldfront.RECONNECT"
+        internal const val ACTION_RESTORE = "io.github.wxmyyds.coldfront.RESTORE"
         private const val EXTRA_CONTROL_ADDRESS = "control_address"
         private const val EXTRA_CONTROL_SESSION = "control_session"
         private const val EXTRA_PROFILE_ID = "profile_id"
@@ -192,8 +193,12 @@ class CoolerService : Service() {
                 }
                 stopSelfSafely()
             }
-            ACTION_RECONNECT, null -> {
-                // START_STICKY may deliver a null Intent. Recover only an explicitly saved target.
+            ACTION_RECONNECT, ACTION_RESTORE, null -> {
+                // Boot and START_STICKY are not new user intents.
+                if (intent?.action != ACTION_RECONNECT && !ble.connectionRequests.canRestoreAutomatically()) {
+                    if (target == null) stopSelfSafely()
+                    return
+                }
                 val requestVersion = ble.connectionRequests.version
                 val profile = profiles.loadServiceProfile() ?: run { stopSelfSafely(); return }
                 if (ble.connectionRequests.isCurrent(requestVersion)) activate(profile)

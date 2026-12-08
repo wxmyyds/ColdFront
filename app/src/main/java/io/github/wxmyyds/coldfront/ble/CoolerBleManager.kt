@@ -27,6 +27,8 @@ import io.github.wxmyyds.coldfront.domain.CoolerBleConstants
 import io.github.wxmyyds.coldfront.domain.CoolerCapabilities
 import io.github.wxmyyds.coldfront.domain.CoolerDevice
 import io.github.wxmyyds.coldfront.domain.CoolerDeviceType
+import io.github.wxmyyds.coldfront.data.ProfileMutationCoordinator
+import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerTelemetryReducer
 import io.github.wxmyyds.coldfront.domain.ConnectionFailure
@@ -76,6 +78,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     // The scope survives release so the manager can be reused; release resets transport and state.
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val handler = Handler(Looper.getMainLooper())
+    private val profiles by lazy(LazyThreadSafetyMode.NONE) { ProfileRepository(context) }
+    internal val profileMutations by lazy(LazyThreadSafetyMode.NONE) {
+        ProfileMutationCoordinator(scope, record = { profiles.recordConnection(it) }, delete = { profiles.delete(it) })
+    }
     private val bluetoothAdapter by lazy(LazyThreadSafetyMode.NONE) {
         (context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
     }
@@ -165,7 +171,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private fun onMain(block: () -> Unit) { scope.launch { block() } }
     private fun owns(s: Session): Boolean = session === s
     private fun ready(s: Session): Boolean = owns(s) && _state.value.isConnected
-    val isBluetoothEnabled: Boolean
+    private val isBluetoothEnabled: Boolean
         get() = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
 
     fun refreshScanConditions() = onMain { refreshScanConditionsInternal() }
@@ -174,7 +180,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         _scanState.update {
             it.copy(
                 permissionGranted = BlePermissionManager.hasScanPermission(context),
-                locationServiceEnabled = BlePermissionManager.isLocationServiceEnabled(context),
+                locationServiceEnabled = !BlePermissionManager.requiresLocationService ||
+                    BlePermissionManager.isLocationServiceEnabled(context),
                 bluetoothOn = isBluetoothEnabled,
             )
         }
@@ -190,8 +197,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         refreshScanConditionsInternal()
         if (scanSession != null) return
         val readiness = _scanState.value
-        if (!readiness.permissionGranted || !readiness.bluetoothOn) {
-            if (connection != null) fail(connection, "Scanning requires permission and an enabled adapter")
+        if (!readiness.canScan(BlePermissionManager.requiresLocationService)) {
+            if (connection != null) fail(connection, "Scan permission, Bluetooth or location service unavailable")
             return
         }
         val scanner = runCatching { bluetoothAdapter?.bluetoothLeScanner }.getOrNull()
@@ -333,6 +340,9 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             Log.d(TAG, "Reusing session=${session?.id} for $normalizedAddress")
             return
         }
+        if (scanSession?.connection == null && scanSession != null) {
+            _scanState.update { it.copy(browsePreemption = it.browsePreemption + 1) }
+        }
         stopScanInternal()
         disconnectInternal()
         val s = Session(++nextSessionId, normalizedAddress, scope)
@@ -345,14 +355,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             deviceAddress = normalizedAddress,
         )
         Log.i(TAG, "session=${s.id} stage=${s.stage} connecting address=$normalizedAddress type=$type")
-        if (!BlePermissionManager.hasConnectPermission(context) || !BlePermissionManager.hasScanPermission(context) ||
-            !isBluetoothEnabled || !BluetoothAdapter.checkBluetoothAddress(normalizedAddress)
-        ) {
-            fail(s, "Missing scan/connect permission, disabled adapter or invalid address")
-            return
-        }
-        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.R && !BlePermissionManager.isLocationServiceEnabled(context)) {
-            fail(s, "Location service required for BLE scanning")
+        if (!BlePermissionManager.hasConnectPermission(context) || !BluetoothAdapter.checkBluetoothAddress(normalizedAddress)) {
+            fail(s, "Missing connect permission or invalid address")
             return
         }
         // Resolve every entry point through a fresh advertisement. getRemoteDevice(String)
@@ -583,7 +587,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
         override fun onReadRemoteRssi(g: BluetoothGatt, rssi: Int, status: Int) = dispatch(s, g) {
             val success = status == BluetoothGatt.GATT_SUCCESS
-            if (operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi, status = status))) {
+            operations.complete(g, g, GattOperationQueue.Kind.RSSI, GattOperationQueue.Result(success, rssi = rssi, status = status)) {
                 _state.update { it.copy(rssi = rssi.takeIf { success }) }
             }
         }
@@ -612,8 +616,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     private fun readCallback(s: Session, g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray, status: Int) = dispatch(s, g) {
         val success = status == BluetoothGatt.GATT_SUCCESS
-        if (operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value, status = status)) && success) {
-            handleData(s, ch.uuid, value)
+        operations.complete(g, ch, GattOperationQueue.Kind.READ, GattOperationQueue.Result(success, value, status = status)) {
+            if (success) handleData(s, ch.uuid, value)
         }
     }
 
@@ -659,6 +663,14 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
             )
         }
         if (!ready(s)) return
+        val connected = _state.value
+        scope.launch {
+            try {
+                profileMutations.recordConnection(connected)
+            } catch (e: java.io.IOException) {
+                Log.e(TAG, "Cannot record successful connection", e)
+            }
+        }
         if (powerLimitNeedsEnforcement(beforeConnected, _state.value)) enforcePowerLimit()
         val rgb = pendingRgb
         pendingRgb = null

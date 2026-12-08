@@ -35,11 +35,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.res.painterResource
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -110,7 +110,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (settings == null) {
-            StartupPlaceholder()
+            val failed by vm.settingsReadFailed.collectAsStateWithLifecycle()
+            StartupPlaceholder(if (failed) strings.storageOperationFailed else null)
             return
         }
         val dark = when (settings.darkMode) {
@@ -136,10 +137,12 @@ class MainActivity : ComponentActivity() {
 
     /** 设置未知时用系统明暗对应的中性底色；只为真实界面生成主题色板。 */
     @Composable
-    private fun StartupPlaceholder() {
+    private fun StartupPlaceholder(message: String? = null) {
         val dark = androidx.compose.foundation.isSystemInDarkTheme()
         val background = if (dark) Color(0xFF171717) else Color(0xFFF0F0F0)
-        Box(Modifier.fillMaxSize().background(background))
+        Box(Modifier.fillMaxSize().background(background).padding(24.dp), contentAlignment = Alignment.Center) {
+            if (message != null) Text(message, color = if (dark) Color.White else Color.Black)
+        }
     }
 
     @Composable
@@ -173,10 +176,11 @@ class MainActivity : ComponentActivity() {
         }
         LaunchedEffect(drawn, resolved) {
             if (!drawn) return@LaunchedEffect
-            lifecycle.withResumed {
-                if (resolved) {
-                    vm.connectStartupDefault()
-                } else if (!requested) {
+            lifecycle.withResumed<Unit> {
+                if (BlePermissionManager.hasScanPermission(this@MainActivity) &&
+                    BlePermissionManager.hasConnectPermission(this@MainActivity)
+                ) vm.connectStartupDefault()
+                if (!resolved && !requested) {
                     val permissions = buildList {
                         addAll(BlePermissionManager.scanPermissionsToRequest().toList())
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -323,10 +327,10 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings) {
         pageScope.launch { tabs.select(index) }
     }
     val open: (AppRoute) -> Unit = { route ->
-        if (nav.backStack.lastOrNull() != route) {
-            // Finish at the intended tab before the detail transition takes over.
+        pageScope.launch {
+            if (nav.backStack.lastOrNull() != AppRoute.Main) return@launch
             tabs.finishScroll()
-            nav.push(route)
+            if (nav.backStack.lastOrNull() == AppRoute.Main) nav.push(route)
         }
     }
 

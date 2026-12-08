@@ -1,6 +1,5 @@
-package io.github.wxmyyds.coldfront.ui
+package io.github.wxmyyds.coldfront.data
 
-import io.github.wxmyyds.coldfront.data.normalizeMacAddress
 import io.github.wxmyyds.coldfront.domain.CoolerLiveState
 import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import io.github.wxmyyds.coldfront.util.CommandMailbox
@@ -59,5 +58,4 @@ internal class ProfileMutationCoordinator(
         Deletion(removed, state)
     }
 
-    fun close() = mailbox.close()
 }

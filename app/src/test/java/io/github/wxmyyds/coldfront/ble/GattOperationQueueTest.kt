@@ -17,6 +17,26 @@ class GattOperationQueueTest {
     private val success = GattOperationQueue.Result(true)
 
     @Test
+    fun `accepted read state is published before its completion and wrong callbacks cannot publish`() = runTest {
+        val owner = Any()
+        val target = Any()
+        val kind = GattOperationQueue.Kind.READ
+        val queue = GattOperationQueue(onTimeout = { error("Unexpected timeout") })
+        var published = false
+        val read = async {
+            queue.execute(owner, target, kind, 1000, { true }) { true }
+            assertTrue(published)
+        }
+        runCurrent()
+        assertFalse(queue.complete(Any(), target, kind, success) { error("Wrong owner") })
+        assertTrue(queue.complete(owner, target, kind, success) {
+            assertFalse(read.isCompleted)
+            published = true
+        })
+        read.await()
+    }
+
+    @Test
     fun `diagnostics retain original callback status and elapsed time`() = runTest {
         val owner = Any()
         val target = Any()

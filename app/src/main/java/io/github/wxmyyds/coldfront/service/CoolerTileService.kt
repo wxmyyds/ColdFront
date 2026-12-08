@@ -54,6 +54,7 @@ class CoolerTileService : TileService() {
                     return@launch
                 }
                 val current = ble.state.value
+                ble.connectionRequests.invalidate()
                 val requestVersion = ble.connectionRequests.version
                 if (current.isConnected && current.smartOn) {
                     // This action advertises auto mode OFF, unlike notification Close.

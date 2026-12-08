@@ -87,7 +87,10 @@ internal class GattOperationQueue(
      * Returns false for unsolicited, stale-owner, wrong-kind/target, or timed-out callbacks.
      * A drainable timeout consumes its old callback but still returns false: its value is stale.
      */
-    fun complete(owner: Any, target: Any, kind: Kind, result: Result): Boolean {
+    fun complete(
+        owner: Any, target: Any, kind: Kind, result: Result,
+        beforeResume: () -> Unit = {},
+    ): Boolean {
         val disposition = timeoutDisposition(owner, target, kind)
         if (disposition != null) {
             if (disposition == TimeoutDisposition.DRAINABLE) removeTimedOut(owner, target, kind)
@@ -96,7 +99,11 @@ internal class GattOperationQueue(
         val operation = pending ?: return false
         if (operation.owner !== owner || operation.target !== target || operation.kind != kind) return false
         clear(operation)
-        operation.completion.complete(result)
+        try {
+            beforeResume()
+        } finally {
+            operation.completion.complete(result)
+        }
         return true
     }
 

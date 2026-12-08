@@ -5,9 +5,12 @@ internal class BrowseScanController(
     private val startScan: () -> Unit,
     private val stopScan: () -> Unit,
 ) {
-    private var appliedRequest: Long? = null
+    private data class Request(val revision: Long, val preemption: Long)
 
-    fun reconcile(request: Long?) {
+    private var appliedRequest: Request? = null
+
+    fun reconcile(revision: Long?, preemption: Long = 0) {
+        val request = revision?.let { Request(it, preemption) }
         val previous = appliedRequest
         if (previous == request) return
         appliedRequest = request

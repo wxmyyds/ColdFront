@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
  * BLE 相关权限检查（请求在 UI 层用 rememberLauncherForActivityResult 完成）。
  */
 object BlePermissionManager {
+    val requiresLocationService: Boolean get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.R
 
     /** Check whether the app can scan for BLE devices. */
     fun hasScanPermission(context: Context): Boolean {

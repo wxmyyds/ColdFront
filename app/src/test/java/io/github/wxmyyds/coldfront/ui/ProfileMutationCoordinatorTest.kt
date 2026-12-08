@@ -1,5 +1,7 @@
 package io.github.wxmyyds.coldfront.ui
 
+import io.github.wxmyyds.coldfront.data.ProfileMutationCoordinator
+
 import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.data.TestPreferencesStore
 import io.github.wxmyyds.coldfront.data.activeKey

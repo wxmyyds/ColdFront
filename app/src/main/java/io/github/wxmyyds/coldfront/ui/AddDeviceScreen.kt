@@ -6,7 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
+import android.location.LocationManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -93,7 +93,7 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     val browseScan = remember(vm) { BrowseScanController(vm::startScan, vm::stopScan) }
     val listState = rememberLazyListState()
     val context = LocalContext.current
-    val locationRequired = Build.VERSION.SDK_INT <= Build.VERSION_CODES.R
+    val locationRequired = BlePermissionManager.requiresLocationService
     val locationReady = !locationRequired || scanState.locationServiceEnabled
     val scanReady = scanState.canScan(locationRequired)
     val connecting = state.connection.inProgress
@@ -134,12 +134,15 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
     LifecycleResumeEffect(vm, context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (intent.action == BluetoothAdapter.ACTION_STATE_CHANGED) vm.refreshBluetoothState()
+                when (intent.action) {
+                    BluetoothAdapter.ACTION_STATE_CHANGED, LocationManager.MODE_CHANGED_ACTION -> vm.refreshBluetoothState()
+                }
             }
         }
-        ContextCompat.registerReceiver(
-            context, receiver, IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), ContextCompat.RECEIVER_EXPORTED,
-        )
+        val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED).apply {
+            if (locationRequired) addAction(LocationManager.MODE_CHANGED_ACTION)
+        }
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
         vm.refreshBluetoothState()
         // 即使暂停后在重组前就恢复，也会重新应用扫描请求。
         resumeSession = Any()
@@ -149,8 +152,8 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
             browseScan.reconcile(null)
         }
     }
-    LaunchedEffect(browseScan, resumeSession, scanReady, connecting, scanRequested, scanRevision) {
-        browseScan.reconcile(scanRevision.takeIf { scanRequested && canScanNow() })
+    LaunchedEffect(browseScan, resumeSession, scanReady, connecting, scanRequested, scanRevision, scanState.browsePreemption) {
+        browseScan.reconcile(scanRevision.takeIf { scanRequested && canScanNow() }, scanState.browsePreemption)
     }
 
     PageScaffold(

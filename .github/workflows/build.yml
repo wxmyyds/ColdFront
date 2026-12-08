@@ -28,7 +28,11 @@ jobs:
 
       # Accept licenses so AGP can install compileSdk 37 if it is missing from the runner.
       - name: Accept Android SDK licenses
-        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+        shell: bash
+        run: |
+          # sdkmanager closes stdin once done; ignore only the upstream yes exit status.
+          set +o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null
 
       - name: Run debug and release unit tests
         run: ./gradlew testDebugUnitTest testReleaseUnitTest --stacktrace

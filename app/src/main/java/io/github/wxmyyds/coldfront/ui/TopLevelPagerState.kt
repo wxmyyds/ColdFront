@@ -69,11 +69,12 @@ internal class TopLevelPagerState(pageCount: Int, initialTab: Int) {
     }
 
     /** Keep the intended tab under the detail transition, even if clicked mid-scroll. */
-    fun finishScroll() {
-        if (!pager.isScrollInProgress) return
+    suspend fun finishScroll() = with(pager) {
+        if (!isScrollInProgress) return@with
         val tab = selectedTab
-        slide = null
-        order = canonicalOrder
-        pager.requestScrollToPage(tab)
+        scroll(MutatePriority.PreventUserInput) {
+            updateCurrentPage(tab)
+            updateTargetPage(tab)
+        }
     }
 }

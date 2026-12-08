@@ -27,7 +27,7 @@ class BootReceiver : BroadcastReceiver() {
                 if (profile != null) {
                     // The service validates the saved intent again before reconnecting.
                     CoolerService.start(context, Intent(context, CoolerService::class.java).apply {
-                        action = CoolerService.ACTION_RECONNECT
+                        action = CoolerService.ACTION_RESTORE
                     })
                     Log.i(TAG, "开机恢复自动模式：${profile.displayName}")
                 }
