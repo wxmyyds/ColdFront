@@ -45,6 +45,18 @@ jobs:
           ref: ${{ inputs.mode == 'stable' && 'main' || inputs.source_ref }}
           fetch-depth: 0
 
+      # Use the uploader from the workflow commit, not the selected APK source.
+      - name: Verify Lanzou destination
+        shell: bash
+        env:
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          LANZOU_COOKIE: ${{ secrets.LANZOU_COOKIE }}
+          LANZOU_FOLDER_ID: ${{ vars.LANZOU_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          git show "$WORKFLOW_SHA:.github/scripts/lanzou-upload.mjs" > "$RUNNER_TEMP/lanzou-upload.mjs"
+          node "$RUNNER_TEMP/lanzou-upload.mjs" --verify-folder
+
       - name: Validate release notes
         shell: bash
         run: |
@@ -203,6 +215,7 @@ jobs:
           fi
 
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version_code=$NEW_CODE" >> "$GITHUB_OUTPUT"
           echo "bumped=$BUMPED" >> "$GITHUB_OUTPUT"
 
       - name: Run tests and lint
@@ -258,11 +271,13 @@ jobs:
       # Version changes go in a commit referenced only by the tag, leaving main unchanged.
       # Stable tags are based on the latest main commit; prerelease tags use the selected source SHA.
       - name: Tag and publish GitHub release
+        id: publish
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
           TAG: ${{ steps.resolve.outputs.tag }}
+          VERSION_CODE: ${{ steps.resolve.outputs.version_code }}
           BUMPED: ${{ steps.resolve.outputs.bumped }}
         run: |
           set -euo pipefail
@@ -271,7 +286,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           APK_NAME="${APP_NAME}-${TAG}.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/$APK_NAME"
 
           if [[ "$BUMPED" == "true" ]]; then
             git add app/build.gradle.kts
@@ -294,4 +309,15 @@ jobs:
             --title "$RELEASE_TITLE" \
             "${RELEASE_ARGS[@]}" \
             --notes-file docs/CHANGELOG.md \
-            "$APK_NAME"
+            "$RUNNER_TEMP/$APK_NAME"
+          printf 'apk_name=%s\n' "$APK_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the signed APK to Lanzou
+        shell: bash
+        env:
+          APK_NAME: ${{ steps.publish.outputs.apk_name }}
+          LANZOU_COOKIE: ${{ secrets.LANZOU_COOKIE }}
+          LANZOU_FOLDER_ID: ${{ vars.LANZOU_FOLDER_ID }}
+        run: |
+          set -euo pipefail
+          node "$RUNNER_TEMP/lanzou-upload.mjs" "$RUNNER_TEMP/$APK_NAME"

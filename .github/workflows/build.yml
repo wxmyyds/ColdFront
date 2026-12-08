@@ -17,6 +17,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Test release uploader
+        run: node --test .github/scripts/lanzou-upload.test.mjs
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
