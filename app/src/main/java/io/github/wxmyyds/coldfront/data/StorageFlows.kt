@@ -13,7 +13,7 @@ import kotlinx.coroutines.flow.retryWhen
  */
 internal fun <S, T> Flow<S>.decodeStorageSnapshots(
     reportError: (IOException) -> Unit,
-    decode: (S) -> T,
+    decode: suspend (S) -> T,
 ): Flow<T> = flow {
     var errorReported = false
     this@decodeStorageSnapshots.collect { snapshot ->

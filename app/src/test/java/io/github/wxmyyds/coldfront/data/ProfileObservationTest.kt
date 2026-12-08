@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -34,7 +35,7 @@ class ProfileObservationTest {
             duplicate, active, other, active = active.id, default = duplicate.id,
         ))
         val store = CountingStore(backing)
-        val repository = ProfileRepository(store)
+        val repository = ProfileRepository(store, UnconfinedTestDispatcher(testScheduler))
         val values = mutableListOf<ProfileSnapshot>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
             repository.observeProfileSnapshot { throw it }.toList(values)
@@ -63,7 +64,7 @@ class ProfileObservationTest {
         val corrupt = mutablePreferencesOf(profilesKey to "[", defaultKey to saved.id)
         val backing = TestPreferencesStore(corrupt)
         val store = CountingStore(backing)
-        val repository = ProfileRepository(store)
+        val repository = ProfileRepository(store, UnconfinedTestDispatcher(testScheduler))
         val errors = mutableListOf<IOException>()
         val values = mutableListOf<ProfileSnapshot>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -103,7 +104,7 @@ class ProfileObservationTest {
     @Test
     fun `clearing default before the first successful decode publishes OFF with list still loading`() = runTest {
         val backing = TestPreferencesStore(mutablePreferencesOf(profilesKey to "[", defaultKey to "saved"))
-        val repository = ProfileRepository(backing)
+        val repository = ProfileRepository(backing, UnconfinedTestDispatcher(testScheduler))
         val errors = mutableListOf<IOException>()
         val values = mutableListOf<ProfileSnapshot>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -149,7 +150,7 @@ class ProfileObservationTest {
         val saved = profile()
         val backing = TestPreferencesStore(profilePreferences(saved, service = saved.id))
         val store = CountingStore(backing)
-        val repository = ProfileRepository(store)
+        val repository = ProfileRepository(store, UnconfinedTestDispatcher(testScheduler))
         val errors = mutableListOf<IOException>()
         val values = mutableListOf<CoolerProfile?>()
         backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -209,7 +210,7 @@ class ProfileObservationTest {
         val backing = TestPreferencesStore(mutablePreferencesOf(
             profilesKey to "[", defaultKey to saved.id, serviceKey to saved.id,
         ))
-        val repository = ProfileRepository(backing)
+        val repository = ProfileRepository(backing, UnconfinedTestDispatcher(testScheduler))
         val errors = mutableListOf<IOException>()
         for (observation in observations(repository, errors::add)) {
             val values = mutableListOf<Any?>()

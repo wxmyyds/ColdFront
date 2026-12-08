@@ -11,6 +11,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawn
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
@@ -57,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
@@ -75,11 +77,7 @@ import top.yukonga.miuix.kmp.nav.core.rememberNavController
 import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.ui.i18n.rememberStrings
-import io.github.wxmyyds.coldfront.ui.theme.BrandSeed
 import io.github.wxmyyds.coldfront.ui.theme.RedmagicCoolerTheme
-import io.github.wxmyyds.coldfront.ui.theme.ThemeSeed
-import io.github.wxmyyds.coldfront.ui.theme.colorSchemeFromSeed
-import io.github.wxmyyds.coldfront.ui.theme.pageLayerScheme
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
@@ -134,27 +132,17 @@ class MainActivity : ComponentActivity() {
                 SystemBarAppearance(dark)
                 PermissionAndBluetoothEffects(vm)
                 AppNav(vm, settings)
+                ReportDrawn()
             }
         }
     }
 
-    /**
-     * 冷启动占位层：设置还没从 DataStore 读完时不渲染真实界面，只铺一层底色。
-     *
-     * 底色刻意用与动态取色最终态相同的种子与算法（而非品牌色），因为种子是同步可读的框架
-     * 资源，不依赖 DataStore——真正需要异步读盘的只有 dynamicColor 开关本身。若占位层用品牌色，
-     * 动态取色用户会先看到一帧品牌紫再跳到壁纸色，正是这里要消除的闪烁。
-     */
+    /** 设置未知时用系统明暗对应的中性底色；只为真实界面生成主题色板。 */
     @Composable
     private fun StartupPlaceholder() {
         val dark = androidx.compose.foundation.isSystemInDarkTheme()
-        val seed = if (ThemeSeed.supportsDynamic()) {
-            androidx.compose.ui.res.colorResource(ThemeSeed.dynamicResourceId())
-        } else {
-            BrandSeed
-        }
-        val scheme = pageLayerScheme(colorSchemeFromSeed(seed, dark))
-        Box(Modifier.fillMaxSize().background(scheme.background))
+        val background = if (dark) Color(0xFF171717) else Color(0xFFF0F0F0)
+        Box(Modifier.fillMaxSize().background(background))
     }
 
     @Composable

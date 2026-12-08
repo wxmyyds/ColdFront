@@ -157,13 +157,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     val discoveredDevices: StateFlow<List<CoolerDevice>> = _discoveredDevices.asStateFlow()
     private val _rawDevices = MutableStateFlow<List<BleScanDiagnostic>>(emptyList())
     val rawDevices: StateFlow<List<BleScanDiagnostic>> = _rawDevices.asStateFlow()
-    private val _scanState = MutableStateFlow(
-        ScanState(
-            permissionGranted = BlePermissionManager.hasScanPermission(context),
-            locationServiceEnabled = BlePermissionManager.isLocationServiceEnabled(context),
-            bluetoothOn = isBluetoothEnabled,
-        )
-    )
+    // Consumers refresh on resume and before scanning; construction does not query scan readiness.
+    private val _scanState = MutableStateFlow(ScanState())
     val scanState: StateFlow<ScanState> = _scanState.asStateFlow()
 
     private fun onMain(block: () -> Unit) { scope.launch { block() } }
@@ -193,7 +188,8 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private fun startScanInternal(connection: Session? = null) {
         refreshScanConditionsInternal()
         if (scanSession != null) return
-        if (!_scanState.value.permissionGranted || !isBluetoothEnabled) {
+        val readiness = _scanState.value
+        if (!readiness.permissionGranted || !readiness.bluetoothOn) {
             if (connection != null) fail(connection, "Scanning requires permission and an enabled adapter")
             return
         }

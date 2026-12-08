@@ -11,6 +11,8 @@ import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import java.io.IOException
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -38,7 +40,10 @@ data class ProfileSnapshot(
 )
 
 /** Profile mutations and their references are committed in one DataStore transaction. */
-class ProfileRepository internal constructor(private val dataStore: DataStore<Preferences>) {
+class ProfileRepository internal constructor(
+    private val dataStore: DataStore<Preferences>,
+    private val decodeDispatcher: CoroutineDispatcher = Dispatchers.Default,
+) {
     constructor(context: Context) : this(context.applicationContext.profileDataStore)
 
     /**
@@ -51,7 +56,7 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
         dataStore.data.retryStorageReads(reportError).collect { prefs ->
             val defaultId = prefs[KEY_DEFAULT]
             val profiles = try {
-                ProfileJson.parse(prefs[KEY_PROFILES]).profiles
+                decodeProfiles(prefs)
             } catch (failure: IOException) {
                 if (!decodeErrorReported) {
                     decodeErrorReported = true
@@ -226,11 +231,14 @@ class ProfileRepository internal constructor(private val dataStore: DataStore<Pr
         }
     }
 
-    private fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
+    private suspend fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
         val id = prefs[key] ?: return null
-        val profiles = ProfileJson.parse(prefs[KEY_PROFILES]).profiles
-        return profiles.firstOrNull { it.id == id }
+        return decodeProfiles(prefs).firstOrNull { it.id == id }
     }
+
+    // DataStore reads asynchronously, but consumers decode snapshots in their own context.
+    private suspend fun decodeProfiles(prefs: Preferences): List<CoolerProfile> =
+        withContext(decodeDispatcher) { ProfileJson.parse(prefs[KEY_PROFILES]).profiles }
 
     companion object {
         private val KEY_PROFILES = stringPreferencesKey("profiles_json")

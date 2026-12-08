@@ -14,3 +14,24 @@
 ## Android Studio
 
 需要 JDK 21。仓库提供 Gradle Wrapper；本地 IDE 可用于源码编辑和代码导航。构建、自动化测试及 APK 打包请使用 GitHub Actions。
+
+## 真机复测：冷启动与首次切页
+
+GitHub Actions 的构建、单测和 Lint 不验证帧耗时。请在同一台真机上对比已签名的非 Debug APK，记录提交、机型、Android 版本和屏幕刷新率。保持相同的应用数据和系统动画设置，不连接散热器。分别记录以下场景，每项建议重复 5 次：
+
+1. **冷启动**：用 ADB 结束应用进程后重新启动，记录 `TotalTime`（初始显示耗时）和 `ActivityTaskManager` 的 `Fully drawn` 日志（主界面绘制完成，不等待 BLE）。首次安装后的第一次启动需单独记录，不和已有数据的冷启动混算。
+2. **冷启动后的首次切页**：首页可操作后，重置帧统计，再点击底栏「设置」，等动画结束后导出帧统计。每轮都从冷启动的首页开始。
+3. **同进程再次切页**：返回首页，再重置统计、点击「设置」并单独导出。详情页进出或横向拖动也可用相同方法分别采样，不要混在同一份帧统计里。
+
+```bash
+pkg=io.github.wxmyyds.coldfront
+adb shell am force-stop "$pkg"
+adb shell am start -W -n "$pkg/.ui.MainActivity"
+
+# 等到首页可操作后重置，再在手机上做一次待测操作。
+adb shell dumpsys gfxinfo "$pkg" reset
+# 动画结束后导出；每次采样使用不同文件名。
+adb shell dumpsys gfxinfo "$pkg" framestats > first-tab-01.txt
+```
+
+帧统计可用来对比同一设备上的掉帧。要定位单个慢帧的主线程、渲染线程或 GPU 开销，再抓取对应操作的系统跟踪。
