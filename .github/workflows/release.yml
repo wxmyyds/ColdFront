@@ -248,6 +248,13 @@ jobs:
           echo "使用 $APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs app/build/outputs/apk/release/app-release.apk
 
+      - name: Upload R8 mapping
+        uses: actions/upload-artifact@v7
+        with:
+          name: ColdFront-${{ steps.resolve.outputs.tag }}-mapping
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+
       # Version changes go in a commit referenced only by the tag, leaving main unchanged.
       # Stable tags are based on the latest main commit; prerelease tags use the selected source SHA.
       - name: Tag and publish GitHub release
