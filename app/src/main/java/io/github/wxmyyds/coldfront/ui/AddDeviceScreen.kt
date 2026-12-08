@@ -135,7 +135,11 @@ fun AddDeviceScreen(vm: CoolerViewModel, onBack: () -> Unit = {}) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
-                    BluetoothAdapter.ACTION_STATE_CHANGED, LocationManager.MODE_CHANGED_ACTION -> vm.refreshBluetoothState()
+                    BluetoothAdapter.ACTION_STATE_CHANGED -> vm.refreshBluetoothState(
+                        adapterTurningOff = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR) ==
+                            BluetoothAdapter.STATE_TURNING_OFF,
+                    )
+                    LocationManager.MODE_CHANGED_ACTION -> vm.refreshBluetoothState()
                 }
             }
         }

@@ -216,7 +216,7 @@ class ProfileRepositoryTest {
         repository.setServiceProfile(original.id)
         assertEquals(original, repository.loadServiceProfile())
         assertEquals(original, repository.observeServiceProfile { throw it }.first())
-        repository.setServiceProfile(null)
+        repository.clearServiceProfile()
         assertNull(store.snapshot[serviceKey])
         assertNull(repository.loadServiceProfile())
         assertEquals(original, repository.loadActiveProfile())
@@ -371,7 +371,7 @@ class ProfileRepositoryTest {
             assertEquals(initial, store.snapshot)
             assertTrue(store.commits.isEmpty())
             // Users must still be able to opt out without overwriting the broken profile document.
-            repository.setServiceProfile(null)
+            repository.clearServiceProfile()
             assertEquals(corrupt, store.snapshot[profilesKey])
             assertEquals("saved", store.snapshot[activeKey])
             assertNull(store.snapshot[serviceKey])
@@ -414,7 +414,7 @@ class ProfileRepositoryTest {
             assertSame(failure, expectFailure<Exception> { repository.recordConnection(connected()) })
             assertSame(failure, expectFailure<Exception> { repository.delete("saved") })
             assertSame(failure, expectFailure<Exception> { repository.setServiceProfile("saved") })
-            assertSame(failure, expectFailure<Exception> { repository.setServiceProfile(null) })
+            assertSame(failure, expectFailure<Exception> { repository.clearServiceProfile() })
         }
     }
 }

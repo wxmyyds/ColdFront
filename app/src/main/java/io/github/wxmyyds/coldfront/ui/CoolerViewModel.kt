@@ -122,7 +122,7 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     fun setAppLanguage(language: String) = saveSetting { settingsRepo.setAppLanguage(language) }
     fun setDefaultDevice(profileId: String?) = saveSetting { profileRepo.setDefaultProfile(profileId) }
 
-    fun refreshBluetoothState() = ble.refreshScanConditions()
+    fun refreshBluetoothState(adapterTurningOff: Boolean = false) = ble.refreshScanConditions(adapterTurningOff)
 
     fun startScan() = ble.startScan()
     fun stopScan() = ble.stopScan()
@@ -149,14 +149,15 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
 
     // 取消同一设备的后台恢复；BLE 负责互斥模式写入。
     private fun stopAuto(switchToManual: Boolean) {
+        val requestVersion = ble.connectionRequests.version
         val requested = ManualControlTarget.from(liveState.value) ?: return
         saveSetting {
             val target = profileRepo.loadServiceProfile()
-            if (!requested.matches(liveState.value)) return@saveSetting
+            if (!ble.connectionRequests.isCurrent(requestVersion) || !requested.matches(liveState.value)) return@saveSetting
             if (target != null && target.macAddress.equals(requested.address, ignoreCase = true)) {
                 // Service 负责后台退出，并在发送时再次校验会话。
-                if (switchToManual) CoolerService.switchToManual(getApplication(), requested)
-                else CoolerService.stopForTarget(getApplication(), requested)
+                if (switchToManual) CoolerService.switchToManual(getApplication(), requested, requestVersion)
+                else CoolerService.stopForTarget(getApplication(), requested, requestVersion)
             } else if (switchToManual) {
                 ble.setSmart(false)
             }

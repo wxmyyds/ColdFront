@@ -174,7 +174,10 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
     private val isBluetoothEnabled: Boolean
         get() = runCatching { bluetoothAdapter?.isEnabled == true }.getOrDefault(false)
 
-    fun refreshScanConditions() = onMain { refreshScanConditionsInternal() }
+    fun refreshScanConditions(adapterTurningOff: Boolean = false) = onMain {
+        if (adapterTurningOff) preemptBrowseScan()
+        refreshScanConditionsInternal()
+    }
 
     private fun refreshScanConditionsInternal() {
         _scanState.update {
@@ -334,16 +337,27 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
         connectInternal(macAddress, type, null)
     }
 
-    private fun connectInternal(address: String, type: CoolerDeviceType, name: String?) {
+    /** Called by the Main-confined service after it claims the current request. */
+    internal fun connectServiceTarget(address: String, type: CoolerDeviceType) {
+        lastLinkLoss = null
+        connectInternal(address, type, null, userIntent = false)
+    }
+
+    private fun preemptBrowseScan() {
+        val scan = scanSession ?: return
+        if (scan.connection != null) return
+        stopScanInternal()
+        _scanState.update { it.copy(browsePreemption = it.browsePreemption + 1) }
+    }
+
+    private fun connectInternal(address: String, type: CoolerDeviceType, name: String?, userIntent: Boolean = true) {
         val normalizedAddress = address.trim().uppercase(java.util.Locale.ROOT)
-        if (!connectionRequests.begin(_state.value, normalizedAddress, type)) {
+        if (!connectionRequests.begin(_state.value, normalizedAddress, type, userIntent)) {
             Log.d(TAG, "Reusing session=${session?.id} for $normalizedAddress")
             return
         }
-        if (scanSession?.connection == null && scanSession != null) {
-            _scanState.update { it.copy(browsePreemption = it.browsePreemption + 1) }
-        }
-        stopScanInternal()
+        preemptBrowseScan()
+        if (scanSession != null) stopScanInternal()
         disconnectInternal()
         val s = Session(++nextSessionId, normalizedAddress, scope)
         session = s
@@ -1219,7 +1233,7 @@ class CoolerBleManager(private val context: Context) : BackgroundLinkLossStore {
 
     /** Reset transport and published state without destroying the reusable process scope. */
     fun release() = onMain {
-        connectionRequests.invalidate()
+        connectionRequests.releaseTransport()
         stopScanInternal()
         disconnectInternal()
         _state.value = CoolerLiveState(connection = ConnectionState.DISCONNECTED)

@@ -52,6 +52,19 @@ class ConnectionRequestsTest {
     }
 
     @Test
+    fun `sticky restore keeps the confirmed service intent until superseded`() {
+        val requests = ConnectionRequests()
+        requests.invalidate()
+        val version = requests.version
+        requests.confirmServiceOwner(version)
+        assertTrue(requests.begin(state, address, type, userIntent = false))
+        assertTrue(requests.isCurrent(version))
+        assertTrue(requests.canRestoreAutomatically())
+        requests.invalidate()
+        assertFalse(requests.canRestoreAutomatically())
+    }
+
+    @Test
     fun `manual connection followed by failure or disconnect supersedes a suspended profile read`() = runTest {
         for (disconnect in listOf(false, true)) {
             val requests = ConnectionRequests()

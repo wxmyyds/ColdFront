@@ -27,6 +27,7 @@ internal suspend fun Flow<CoolerProfile?>.collectTargetInvalidations(
 internal data class AutoStartRequest(val profileId: String, val connectionRequestVersion: Long) {
     suspend fun persistIfCurrent(profiles: ProfileRepository, requests: ConnectionRequests): CoolerProfile? =
         profiles.setServiceProfile(profileId) { requests.isCurrent(connectionRequestVersion) }
+            ?.takeIf { requests.isCurrent(connectionRequestVersion) }
 }
 
 /** Capture the address and connection session before a UI or tile action can suspend. */

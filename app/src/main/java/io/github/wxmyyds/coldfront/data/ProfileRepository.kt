@@ -21,8 +21,7 @@ import kotlinx.coroutines.withContext
 
 private val Context.profileDataStore by preferencesDataStore(name = "cooler_profiles")
 
-// Serialize changes to the service reference across repository instances so deletion and
-// deduplication operate on the confirmed target, not on a prepared start.
+// Serialize service intent with recovery reads and profile mutations across repository instances.
 private val serviceProfileMutations = Mutex()
 
 /** One UI publication of the profile list and its startup default. */
@@ -140,7 +139,6 @@ class ProfileRepository internal constructor(
             ).toJson()
             if (prefs[KEY_ACTIVE] == id) prefs.remove(KEY_ACTIVE)
             if (prefs[KEY_SERVICE] == id) prefs.remove(KEY_SERVICE)
-            if (prefs[KEY_PREPARED_SERVICE] == id) prefs.remove(KEY_PREPARED_SERVICE)
             if (prefs[KEY_DEFAULT] == id) prefs.remove(KEY_DEFAULT)
         }
         removed
@@ -175,34 +173,38 @@ class ProfileRepository internal constructor(
         }
     }
 
-    /** Only confirmed starts can be recovered. An interrupted prepared write is never read back. */
-    suspend fun setServiceProfile(id: String?, isCurrent: () -> Boolean = { true }): CoolerProfile? =
+    suspend fun setServiceProfile(id: String, isCurrent: () -> Boolean = { true }): CoolerProfile? =
+        updateServiceProfile(id, isCurrent)?.profile
+
+    suspend fun clearServiceProfile(isCurrent: () -> Boolean = { true }): Boolean =
+        updateServiceProfile(null, isCurrent) != null
+
+    private data class ServiceProfileUpdate(val profile: CoolerProfile?)
+
+    /**
+     * Admit the intent at its last version check inside the serialized transaction. After this
+     * point, a later durable intent may replace it, but a transport-only request cannot opt out.
+     * [isCurrent] may run on the DataStore dispatcher; it must only read the request version.
+     */
+    private suspend fun updateServiceProfile(id: String?, isCurrent: () -> Boolean): ServiceProfileUpdate? =
         serviceProfileMutations.withLock {
             if (!isCurrent()) return@withLock null
-            if (id == null) {
-                dataStore.edit { prefs ->
+            var admitted: ServiceProfileUpdate? = null
+            dataStore.edit { prefs ->
+                if (!isCurrent()) return@edit
+                if (id == null) {
                     prefs.remove(KEY_SERVICE)
-                    prefs.remove(KEY_PREPARED_SERVICE)
+                    admitted = ServiceProfileUpdate(null)
+                } else {
+                    val profile = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
+                        it.id == id && it.deviceType.supportsAutoMode
+                    } ?: throw IOException("Service profile does not exist or is unsupported: $id")
+                    if (!isCurrent()) return@edit
+                    prefs[KEY_SERVICE] = id
+                    admitted = ServiceProfileUpdate(profile)
                 }
-                return@withLock null
             }
-
-            var prepared: CoolerProfile? = null
-            dataStore.edit { prefs ->
-                prepared = ProfileJson.parse(prefs[KEY_PROFILES]).profiles.firstOrNull {
-                    it.id == id && it.deviceType.supportsAutoMode
-                } ?: throw IOException("Service profile does not exist or is unsupported: $id")
-                prefs[KEY_PREPARED_SERVICE] = id
-            }
-            // Admit on the requesting dispatcher only after preparation has reached disk.
-            // Once admitted, the next transaction is the durable commit, not provisional work.
-            if (!isCurrent()) return@withLock null
-            dataStore.edit { prefs ->
-                check(prefs[KEY_PREPARED_SERVICE] == id)
-                prefs[KEY_SERVICE] = id
-                prefs.remove(KEY_PREPARED_SERVICE)
-            }
-            prepared.takeIf { isCurrent() }
+            admitted
         }
 
     private suspend fun referencedProfile(prefs: Preferences, key: Preferences.Key<String>): CoolerProfile? {
@@ -218,7 +220,6 @@ class ProfileRepository internal constructor(
         private val KEY_PROFILES = stringPreferencesKey("profiles_json")
         private val KEY_ACTIVE = stringPreferencesKey("active_profile_id")
         private val KEY_SERVICE = stringPreferencesKey("service_profile_id")
-        private val KEY_PREPARED_SERVICE = stringPreferencesKey("prepared_service_profile_id")
         private val KEY_DEFAULT = stringPreferencesKey("default_profile_id")
     }
 }

@@ -59,7 +59,7 @@ class CoolerTileService : TileService() {
                 if (current.isConnected && current.smartOn) {
                     // This action advertises auto mode OFF, unlike notification Close.
                     val target = ManualControlTarget.from(current) ?: return@launch
-                    CoolerService.switchToManual(this@CoolerTileService, target)
+                    CoolerService.switchToManual(this@CoolerTileService, target, requestVersion)
                 } else {
                     val active = ProfileRepository(applicationContext).loadActiveProfile()
                     if (!ble.connectionRequests.isCurrent(requestVersion)) return@launch
