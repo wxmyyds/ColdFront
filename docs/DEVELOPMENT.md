@@ -11,10 +11,7 @@ Release 附件命名为 `ColdFront-<tag>.apk`，例如 `ColdFront-v1.0.1.apk` �
 
 ## 蓝奏云同步
 
-`Release` 会先验证[目标文件夹](https://wwamg.lanzoue.com/b00ybgc8mf)，再将同一份已签名 APK 发布到 GitHub 和蓝奏云。发布前在仓库 `Settings → Secrets and variables → Actions` 配置：
-
-- **Secret `LANZOU_COOKIE`**：蓝奏云已登录请求中的 `Cookie` 头的值，不含 `Cookie:`，不要写进仓库。
-- **Variable `LANZOU_FOLDER_ID`**：目标文件夹在蓝奏云管理后台的数字 ID，不是分享码 `b00ybgc8mf`。
+`Release` 会先验证[目标文件夹](https://wwamg.lanzoue.com/b00ybgc8mf)，再将同一份已签名 APK 发布到 GitHub 和蓝奏云。目录已固定，无需设置目录变量。发布前在仓库 `Settings → Secrets and variables → Actions` 添加 **Secret `LANZOU_COOKIE`**，填写蓝奏云已登录请求的 `Cookie` 头的值，不含 `Cookie:`，不要写进仓库。
 
 蓝奏云使用网页接口。发布时只选择可信的源码分支或提交。如果 GitHub 已发布但蓝奏云上传失败，先检查目标目录，再从该 GitHub Release 下载同名 APK 手动补传，不要重跑同一版本的发布。
 

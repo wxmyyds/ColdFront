@@ -51,7 +51,6 @@ jobs:
         env:
           WORKFLOW_SHA: ${{ github.workflow_sha }}
           LANZOU_COOKIE: ${{ secrets.LANZOU_COOKIE }}
-          LANZOU_FOLDER_ID: ${{ vars.LANZOU_FOLDER_ID }}
         run: |
           set -euo pipefail
           git show "$WORKFLOW_SHA:.github/scripts/lanzou-upload.mjs" > "$RUNNER_TEMP/lanzou-upload.mjs"
@@ -317,7 +316,6 @@ jobs:
         env:
           APK_NAME: ${{ steps.publish.outputs.apk_name }}
           LANZOU_COOKIE: ${{ secrets.LANZOU_COOKIE }}
-          LANZOU_FOLDER_ID: ${{ vars.LANZOU_FOLDER_ID }}
         run: |
           set -euo pipefail
           node "$RUNNER_TEMP/lanzou-upload.mjs" "$RUNNER_TEMP/$APK_NAME"

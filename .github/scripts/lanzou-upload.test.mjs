@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { createUploader } from './lanzou-upload.mjs';
 
 const cookie = 'session=synthetic-test-value';
-const folderId = '12345';
+const folderId = '14064235';
 const fileName = 'ColdFront-v1.0.2-rc.1.apk';
 const fixture = Buffer.from([0x50, 0x4b, 0x00, 0xff]);
 const folder = { zt: 1, info: { new_url: 'https://other.lanzoue.com/b00ybgc8mf' } };
@@ -21,7 +21,7 @@ async function apkFixture(t) {
 
 test('uploads the same APK bytes and name to the verified folder', async t => {
     const calls = [];
-    const uploader = createUploader({ cookie, folderId, send: async (url, request) => {
+    const uploader = createUploader({ cookie, send: async (url, request) => {
         calls.push(url);
         assert.equal(request.method, 'POST');
         assert.equal(request.redirect, 'manual');
@@ -42,12 +42,9 @@ test('uploads the same APK bytes and name to the verified folder', async t => {
     assert.deepEqual(calls, ['https://pc.woozooo.com/doupload.php', 'https://pc.woozooo.com/html5up.php']);
 });
 
-test('rejects missing credentials and rejects root or share codes as folder IDs', () => {
-    assert.throws(() => createUploader({ folderId }), /LANZOU_COOKIE/);
-    assert.throws(() => createUploader({ cookie: 'Cookie: ' + cookie, folderId }), /LANZOU_COOKIE/);
-    for (const id of [undefined, '-1', 'b00ybgc8mf']) {
-        assert.throws(() => createUploader({ cookie, folderId: id }), /LANZOU_FOLDER_ID/);
-    }
+test('requires a raw Cookie header value', () => {
+    assert.throws(() => createUploader({}), /LANZOU_COOKIE/);
+    assert.throws(() => createUploader({ cookie: 'Cookie: ' + cookie }), /LANZOU_COOKIE/);
 });
 
 test('does not upload when folder verification fails', async t => {
@@ -59,7 +56,7 @@ test('does not upload when folder verification fails', async t => {
         [new Response('<html>login</html>'), /未收到有效响应/],
     ]) {
         let count = 0;
-        const uploader = createUploader({ cookie, folderId, send: async () => { count++; return response; } });
+        const uploader = createUploader({ cookie, send: async () => { count++; return response; } });
         await assert.rejects(uploader.upload(apk), failure => {
             assert.match(failure.message, error);
             assert.ok(!failure.message.includes(cookie));
@@ -70,7 +67,7 @@ test('does not upload when folder verification fails', async t => {
 });
 
 test('does not claim success if the server does not confirm the requested filename', async t => {
-    const uploader = createUploader({ cookie, folderId, send: async url => Response.json(
+    const uploader = createUploader({ cookie, send: async url => Response.json(
         url.endsWith('/doupload.php') ? folder : { zt: '1', text: [{ name_all: 'other.apk' }] },
     ) });
     await assert.rejects(uploader.upload(await apkFixture(t)), /未确认同名 APK/);

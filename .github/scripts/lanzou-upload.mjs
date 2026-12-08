@@ -4,15 +4,14 @@ import { pathToFileURL } from 'node:url';
 
 const origin = 'https://pc.woozooo.com';
 const target = new URL('https://wwamg.lanzoue.com/b00ybgc8mf');
+// The public folder page uses this ID in its filemoreajax.php request.
+const folderId = '14064235';
 
 // The web interface is not a public API: task 18 resolves folder share metadata,
 // and html5up accepts an ordinary single-file multipart upload.
-export function createUploader({ cookie, folderId, send = fetch }) {
+export function createUploader({ cookie, send = fetch }) {
     if (!cookie || !/^[\x20-\x7e]+$/.test(cookie) || /^cookie:/i.test(cookie) || !cookie.includes('=')) {
         throw new Error('配置 LANZOU_COOKIE：仅填写一行 Cookie 请求头的值。');
-    }
-    if (!/^[1-9][0-9]*$/.test(folderId ?? '')) {
-        throw new Error('配置 LANZOU_FOLDER_ID：填写目标文件夹后台的数字 ID。');
     }
 
     async function post(path, body, operation, timeout) {
@@ -81,7 +80,7 @@ export function createUploader({ cookie, folderId, send = fetch }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
-        const uploader = createUploader({ cookie: process.env.LANZOU_COOKIE, folderId: process.env.LANZOU_FOLDER_ID });
+        const uploader = createUploader({ cookie: process.env.LANZOU_COOKIE });
         const arg = process.argv[2];
         if (arg === '--verify-folder') {
             await uploader.verifyFolder();
