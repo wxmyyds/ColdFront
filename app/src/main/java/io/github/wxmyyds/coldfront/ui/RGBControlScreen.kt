@@ -227,7 +227,7 @@ fun RGBControlScreen(vm: CoolerViewModel, isPageActive: Boolean, onConnect: () -
                                 )
                             }
                             // 单色呼吸带颜色字节；全彩呼吸不带颜色字节。
-                            item(
+                            animatedItem(
                                 key = "breathMode",
                                 visible = effect.uiEffect == LightEffect.BREATH_FULLCOLOR,
                             ) {
