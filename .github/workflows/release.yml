@@ -270,7 +270,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          cp app/build/outputs/apk/release/app-release.apk "$APP_NAME.apk"
+          APK_NAME="${APP_NAME}-${TAG}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
 
           if [[ "$BUMPED" == "true" ]]; then
             git add app/build.gradle.kts
@@ -293,4 +294,4 @@ jobs:
             --title "$RELEASE_TITLE" \
             "${RELEASE_ARGS[@]}" \
             --notes-file docs/CHANGELOG.md \
-            "$APP_NAME.apk"
+            "$APK_NAME"
