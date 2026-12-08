@@ -168,7 +168,7 @@ class ProfileObservationTest {
         assertEquals(1, store.collections)
         assertEquals(2, store.snapshots)
 
-        repository.setServiceProfile(null)
+        repository.clearServiceProfile()
         runCurrent()
         assertEquals(listOf(saved, null), values)
         assertEquals("[", backing.snapshot[profilesKey])
