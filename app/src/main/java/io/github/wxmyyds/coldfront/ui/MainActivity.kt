@@ -63,6 +63,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.withResumed
 import io.github.wxmyyds.coldfront.R
 import io.github.wxmyyds.coldfront.ble.BlePermissionManager
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.AppSettings
 import kotlinx.serialization.Serializable
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
@@ -97,10 +98,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun AppContent(vm: CoolerViewModel) {
         // 同一快照同时提供设置和加载状态，避免不同 StateFlow 读到不同版本。
-        val snapshot by vm.settings.collectAsState()
-        val settings = snapshot
+        val settings by vm.settings.collectAsState()
+        val readySettings = settings
         // 首次读取完成前，只有错误提示使用系统语言。
-        val strings = rememberStrings(override = settings?.appLanguage)
+        val strings = rememberStrings(readySettings?.appLanguage ?: AppLanguage.SYSTEM)
         val latestStrings by rememberUpdatedState(strings)
         val context = LocalContext.current
         // 在加载门控前安装监听，这样首次读取失败也能显示错误。
@@ -109,17 +110,17 @@ class MainActivity : ComponentActivity() {
                 Toast.makeText(context, latestStrings.storageOperationFailed, Toast.LENGTH_LONG).show()
             }
         }
-        if (settings == null) {
+        if (readySettings == null) {
             val failed by vm.settingsReadFailed.collectAsStateWithLifecycle()
             StartupPlaceholder(if (failed) strings.storageOperationFailed else null)
             return
         }
-        val dark = when (settings.darkMode) {
+        val dark = when (readySettings.darkMode) {
             "light" -> false
             "dark" -> true
             else -> androidx.compose.foundation.isSystemInDarkTheme()
         }
-        val theme by rememberAppTheme(dark, settings.dynamicColor, settings.palette)
+        val theme by rememberAppTheme(dark, readySettings.dynamicColor, readySettings.palette)
         val readyTheme = theme
         if (readyTheme == null) {
             StartupPlaceholder()
@@ -130,7 +131,7 @@ class MainActivity : ComponentActivity() {
             RedmagicCoolerTheme(readyTheme) {
                 SystemBarAppearance(readyTheme.dark)
                 StartupActions(vm, drawn)
-                AppNav(vm, settings, drawn)
+                AppNav(vm, readySettings, drawn)
                 ReportDrawn()
             }
         }
@@ -414,7 +415,7 @@ private fun AppNav(vm: CoolerViewModel, settings: AppSettings, drawn: Boolean) {
                                 vm = vm,
                                 settings = settings,
                                 isActive = topLevelIsCurrent,
-                                precomposeNeighbors = drawn && topLevelIsCurrent,
+                                precomposeNeighbors = drawn,
                                 tabs = tabs,
                                 onOpenScan = { open(AppRoute.Scan) },
                                 onOpenAbout = { open(AppRoute.About) },

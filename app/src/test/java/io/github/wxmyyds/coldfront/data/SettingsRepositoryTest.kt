@@ -30,8 +30,8 @@ class SettingsRepositoryTest {
     @Test
     fun `empty preferences expose existing defaults`() = runTest {
         val repository = SettingsRepository(TestPreferencesStore())
-        assertEquals(AppSettings(false, "system", "tonal_spot", true, "system"), repository.settings.first())
-        assertEquals("system", repository.appLanguage.first())
+        assertEquals(AppSettings(false, "system", "tonal_spot", true, AppLanguage.SYSTEM), repository.settings.first())
+        assertEquals(AppLanguage.SYSTEM, repository.appLanguage.first())
     }
 
     @Test
@@ -45,7 +45,7 @@ class SettingsRepositoryTest {
         val repository = SettingsRepository(store)
         assertEquals("system", repository.settings.first().darkMode)
         assertEquals("tonal_spot", repository.settings.first().palette)
-        assertEquals("system", repository.appLanguage.first())
+        assertEquals(AppLanguage.SYSTEM, repository.appLanguage.first())
         assertEquals(initial, store.snapshot)
         assertTrue(store.commits.isEmpty())
     }
@@ -63,17 +63,21 @@ class SettingsRepositoryTest {
             repository.setPalette(palette)
             assertEquals(palette, repository.settings.first().palette)
         }
-        listOf("system", "zh", "zh-Hant", "en").forEach { language ->
+        mapOf(
+            AppLanguage.SYSTEM to "system",
+            AppLanguage.SIMPLIFIED_CHINESE to "zh",
+            AppLanguage.TRADITIONAL_CHINESE to "zh-Hant",
+            AppLanguage.ENGLISH to "en",
+        ).forEach { (language, persistedCode) ->
             repository.setAppLanguage(language)
             assertEquals(language, repository.appLanguage.first())
+            assertEquals(persistedCode, store.snapshot[languageKey])
         }
         listOf("", "unsupported", " SYSTEM ").forEach { invalid ->
             repository.setDarkMode(invalid)
             repository.setPalette(invalid)
-            repository.setAppLanguage(invalid)
             assertEquals("system", store.snapshot[darkModeKey])
             assertEquals("tonal_spot", store.snapshot[paletteKey])
-            assertEquals("system", store.snapshot[languageKey])
         }
         repository.setDynamicColor(true)
         repository.setPredictiveBack(false)
@@ -95,7 +99,7 @@ class SettingsRepositoryTest {
         val repository = SettingsRepository(store)
         repository.setDarkMode("dark")
         repository.setPalette("vibrant")
-        repository.setAppLanguage("en")
+        repository.setAppLanguage(AppLanguage.ENGLISH)
         repository.setDynamicColor(true)
         repository.setPredictiveBack(false)
         orphanKeys.forEachIndexed { index, key -> assertEquals(index + 10, store.snapshot[key]) }
@@ -117,7 +121,7 @@ class SettingsRepositoryTest {
                 error("No write expected")
         }
         val observed = SettingsRepository(store).appLanguage.toList()
-        assertEquals(listOf("en", "system", "zh"), observed)
+        assertEquals(listOf(AppLanguage.ENGLISH, AppLanguage.SYSTEM, AppLanguage.SIMPLIFIED_CHINESE), observed)
     }
 
     @Test
@@ -139,7 +143,7 @@ class SettingsRepositoryTest {
                 error("No write expected")
         }
         val repository = SettingsRepository(store)
-        assertEquals(AppSettings(true, "dark", "vibrant", false, "en"), repository.settings.first())
+        assertEquals(AppSettings(true, "dark", "vibrant", false, AppLanguage.ENGLISH), repository.settings.first())
     }
 
     @Test
@@ -159,7 +163,7 @@ class SettingsRepositoryTest {
         // Nothing may be emitted while the store is still loading; a default would land here.
         assertFalse(received.isCompleted)
         gate.complete(Unit)
-        assertEquals(AppSettings(false, "system", "tonal_spot", true, "system"), received.await())
+        assertEquals(AppSettings(false, "system", "tonal_spot", true, AppLanguage.SYSTEM), received.await())
     }
 
     @Test
@@ -177,7 +181,7 @@ class SettingsRepositoryTest {
             assertSame(failure, expectFailure<Exception> { repository.setDarkMode("dark") })
             assertSame(failure, expectFailure<Exception> { repository.setPalette("neutral") })
             assertSame(failure, expectFailure<Exception> { repository.setPredictiveBack(false) })
-            assertSame(failure, expectFailure<Exception> { repository.setAppLanguage("en") })
+            assertSame(failure, expectFailure<Exception> { repository.setAppLanguage(AppLanguage.ENGLISH) })
         }
     }
 }

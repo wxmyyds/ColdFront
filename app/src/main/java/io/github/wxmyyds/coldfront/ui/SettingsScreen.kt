@@ -36,7 +36,6 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
     val strings = LocalStrings.current
     val dynamicColor = settings.dynamicColor
     val darkMode = settings.darkMode
-    val language = AppLanguage.fromSetting(settings.appLanguage)
     val palette = settings.palette
     val predictiveBack = settings.predictiveBack
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -122,8 +121,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                         SegmentedDropdownRow(
                             title = strings.settingsLanguage,
                             options = AppLanguage.entries,
-                            selected = language,
-                            onSelect = { vm.setAppLanguage(it.code) },
+                            selected = settings.appLanguage,
+                            onSelect = vm::setAppLanguage,
                             optionLabel = { it.autonym ?: strings.settingsFollowSystem },
                             leadingContent = { RowIcon(R.drawable.materialsymbols_ic_language_rounded_filled) },
                         )

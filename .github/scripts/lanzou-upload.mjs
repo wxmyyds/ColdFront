@@ -47,8 +47,10 @@ export function createUploader({ cookie, send = fetch }) {
         const folder = await post('/doupload.php', body, '验证目标目录失败', 20_000);
         const value = folder.info?.new_url;
         const share = typeof value === 'string' && URL.canParse(value) ? new URL(value) : null;
-        // The provider can return a different Lanzou share domain for the same share code.
-        if (share?.protocol !== 'https:' || share.pathname.replace(/\/$/, '') !== target.pathname) {
+        // A different subdomain is valid, but the provider and share code must match.
+        if (share?.protocol !== 'https:' || !share.hostname.endsWith('.lanzoue.com') ||
+            share.username || share.password || share.port ||
+            share.pathname.replace(/\/$/, '') !== target.pathname) {
             throw new Error('目录 ID 与指定分享链接不匹配；未上传任何文件。');
         }
     }
@@ -58,7 +60,7 @@ export function createUploader({ cookie, send = fetch }) {
         if (!/^ColdFront-v\d+\.\d+\.\d+(?:-rc\.\d+)?\.apk$/.test(name)) {
             throw new Error('发布 APK 的文件名不符合 ColdFront-<tag>.apk 格式。');
         }
-        const apk = await readFile(apkPath).catch(() => { throw new Error('无法读取已发布的 APK。'); });
+        const apk = await readFile(apkPath).catch(() => { throw new Error('无法读取待发布的 APK。'); });
         if (!apk.length) throw new Error('发布 APK 为空。');
         await verifyFolder();
 
@@ -70,25 +72,20 @@ export function createUploader({ cookie, send = fetch }) {
         form.set('upload_file', file, name);
         const result = await post('/html5up.php', form, '上传 APK 失败', 240_000);
         if (!Array.isArray(result.text) || result.text[0]?.name_all !== name) {
-            throw new Error('蓝奏云未确认同名 APK 已上传。请先检查目标目录，再决定是否补传。');
+            throw new Error('蓝奏云未确认同名 APK 已上传。请检查目标目录，避免重复上传。');
         }
         return target.href;
     }
 
-    return { verifyFolder, upload };
+    return { upload };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
     try {
         const uploader = createUploader({ cookie: process.env.LANZOU_COOKIE });
-        const arg = process.argv[2];
-        if (arg === '--verify-folder') {
-            await uploader.verifyFolder();
-            console.log('蓝奏云目标目录验证通过：' + target.href);
-        } else {
-            const url = await uploader.upload(arg);
-            console.log(`已上传 ${basename(arg)} 至 ${url}`);
-        }
+        const apk = process.argv[2];
+        const url = await uploader.upload(apk);
+        console.log(`已上传 ${basename(apk)} 至 ${url}`);
     } catch (error) {
         console.error('蓝奏云镜像失败：' + error.message);
         process.exitCode = 1;

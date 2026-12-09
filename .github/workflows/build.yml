@@ -78,20 +78,19 @@ jobs:
           if-no-files-found: error
 
       # This workflow does not configure signing Secrets, so the release APK is unsigned.
-      # Upload any APK filename in the release output directory.
       - name: Upload release APK (unsigned)
         uses: actions/upload-artifact@v7
         with:
           name: ColdFront-release-unsigned
-          path: app/build/outputs/apk/release/*.apk
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
 
       - name: Sign optimized APK with a disposable test key
         if: ${{ inputs.performance_apk }}
         shell: bash
         run: |
           set -euo pipefail
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          test -x "$APKSIGNER"
+          APKSIGNER=$(bash .github/scripts/find-apksigner.sh)
           INPUT=app/build/outputs/apk/release/app-release-unsigned.apk
           OUTPUT="$RUNNER_TEMP/ColdFront-performance.apk"
           KEYSTORE="$RUNNER_TEMP/coldfront-performance.p12"

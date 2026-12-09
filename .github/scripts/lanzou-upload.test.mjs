@@ -51,6 +51,7 @@ test('does not upload when folder verification fails', async t => {
     const apk = await apkFixture(t);
     for (const [response, error] of [
         [Response.json({ zt: 1, info: { new_url: 'https://wwamg.lanzoue.com/b00wrong' } }), /目录 ID/],
+        [Response.json({ zt: 1, info: { new_url: 'https://example.test/b00ybgc8mf' } }), /目录 ID/],
         [Response.json({ zt: 9, info: cookie }), /登录会话已过期/],
         [new Response(null, { status: 302, headers: { Location: 'https://example.test/' } }), /HTTP 302/],
         [new Response('<html>login</html>'), /未收到有效响应/],

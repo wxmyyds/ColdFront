@@ -531,7 +531,7 @@ object EnStrings : AppStrings {
  * 应用文案集中在这张 Kotlin 表中，切换语言时只需换表，不必设置 per-app locale。
  * 系统级文案（例如权限弹窗）仍使用系统语言。
  */
-fun stringsFor(locale: Locale, override: String? = null): AppStrings = when (AppLanguage.fromSetting(override)) {
+fun stringsFor(locale: Locale, language: AppLanguage = AppLanguage.SYSTEM): AppStrings = when (language) {
     AppLanguage.SIMPLIFIED_CHINESE -> ZhStrings
     AppLanguage.TRADITIONAL_CHINESE -> ZhHantStrings
     AppLanguage.ENGLISH -> EnStrings
@@ -547,5 +547,5 @@ fun stringsFor(locale: Locale, override: String? = null): AppStrings = when (App
 val LocalStrings = staticCompositionLocalOf<AppStrings> { error("AppStrings not provided") }
 
 @Composable
-fun rememberStrings(override: String? = null): AppStrings =
-    stringsFor(LocalConfiguration.current.locales[0] ?: Locale.ROOT, override)
+fun rememberStrings(language: AppLanguage): AppStrings =
+    stringsFor(LocalConfiguration.current.locales[0] ?: Locale.ROOT, language)

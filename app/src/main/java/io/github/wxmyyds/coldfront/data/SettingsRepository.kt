@@ -23,12 +23,12 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
             darkMode = darkModeOrDefault(preferences[KEY_DARK_MODE]),
             palette = paletteOrDefault(preferences[KEY_PALETTE]),
             predictiveBack = preferences[KEY_PREDICTIVE_BACK] ?: true,
-            appLanguage = languageOrDefault(preferences[KEY_APP_LANGUAGE]),
+            appLanguage = AppLanguage.fromStoredCode(preferences[KEY_APP_LANGUAGE]),
         )
     }.distinctUntilChanged()
 
     // The service and tile only need the notification language, not the full UI snapshot.
-    val appLanguage: Flow<String> = settings.map { it.appLanguage }.distinctUntilChanged()
+    val appLanguage: Flow<AppLanguage> = settings.map { it.appLanguage }.distinctUntilChanged()
 
     suspend fun setDynamicColor(enabled: Boolean) {
         dataStore.edit { it[KEY_DYNAMIC_COLOR] = enabled }
@@ -46,8 +46,8 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
         dataStore.edit { it[KEY_PREDICTIVE_BACK] = enabled }
     }
 
-    suspend fun setAppLanguage(language: String) {
-        dataStore.edit { it[KEY_APP_LANGUAGE] = languageOrDefault(language) }
+    suspend fun setAppLanguage(language: AppLanguage) {
+        dataStore.edit { it[KEY_APP_LANGUAGE] = language.code }
     }
 
     private fun darkModeOrDefault(value: String?): String = when (value) {
@@ -57,8 +57,6 @@ class SettingsRepository internal constructor(private val dataStore: DataStore<P
 
     private fun paletteOrDefault(value: String?): String =
         if (PaletteStyles.isValid(value)) requireNotNull(value) else PaletteStyles.DEFAULT
-
-    private fun languageOrDefault(value: String?): String = AppLanguage.fromSetting(value).code
 
     companion object {
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")

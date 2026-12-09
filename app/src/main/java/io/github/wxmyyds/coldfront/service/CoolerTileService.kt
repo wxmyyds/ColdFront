@@ -6,9 +6,11 @@ import android.util.Log
 import android.widget.Toast
 import io.github.wxmyyds.coldfront.ble.BleManagerHolder
 import io.github.wxmyyds.coldfront.ble.BlePermissionManager
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.data.SettingsRepository
 import io.github.wxmyyds.coldfront.ui.i18n.stringsFor
+import java.io.IOException
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -85,10 +87,9 @@ class CoolerTileService : TileService() {
     private suspend fun showUnavailable() {
         val language = try {
             SettingsRepository(applicationContext).appLanguage.first()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            "system"
+        } catch (e: IOException) {
+            Log.e("CoolerTile", "Notification language read failed", e)
+            AppLanguage.SYSTEM
         }
         Toast.makeText(this, stringsFor(Locale.getDefault(), language).serviceUnavailable, Toast.LENGTH_LONG).show()
     }
