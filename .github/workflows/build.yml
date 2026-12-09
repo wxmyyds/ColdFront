@@ -4,6 +4,11 @@ on:
   push:
     branches: [ '**' ]
   workflow_dispatch:
+    inputs:
+      performance_apk:
+        description: Upload an installable R8 APK signed with the CI debug key
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -79,3 +84,26 @@ jobs:
         with:
           name: ColdFront-release-unsigned
           path: app/build/outputs/apk/release/*.apk
+
+      - name: Sign optimized APK with the CI debug key
+        if: ${{ inputs.performance_apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # assembleDebug generates the runner's default debug keystore. Reuse it for this run.
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -x "$APKSIGNER"
+          INPUT=app/build/outputs/apk/release/app-release-unsigned.apk
+          OUTPUT="$RUNNER_TEMP/ColdFront-performance.apk"
+          test -f "$INPUT"
+          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+            --ks-pass pass:android --key-pass pass:android --out "$OUTPUT" "$INPUT"
+          "$APKSIGNER" verify --verbose --print-certs "$OUTPUT"
+
+      - name: Upload optimized test APK
+        if: ${{ inputs.performance_apk }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ColdFront-performance
+          path: ${{ runner.temp }}/ColdFront-performance.apk
+          if-no-files-found: error
