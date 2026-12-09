@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       performance_apk:
-        description: Upload an installable R8 APK signed with the CI debug key
+        description: Upload an installable R8 APK signed with a disposable test key
         type: boolean
         default: false
 
@@ -85,18 +85,24 @@ jobs:
           name: ColdFront-release-unsigned
           path: app/build/outputs/apk/release/*.apk
 
-      - name: Sign optimized APK with the CI debug key
+      - name: Sign optimized APK with a disposable test key
         if: ${{ inputs.performance_apk }}
         shell: bash
         run: |
           set -euo pipefail
-          # assembleDebug generates the runner's default debug keystore. Reuse it for this run.
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           test -x "$APKSIGNER"
           INPUT=app/build/outputs/apk/release/app-release-unsigned.apk
           OUTPUT="$RUNNER_TEMP/ColdFront-performance.apk"
+          KEYSTORE="$RUNNER_TEMP/coldfront-performance.p12"
           test -f "$INPUT"
-          "$APKSIGNER" sign --ks "$HOME/.android/debug.keystore" --ks-key-alias androiddebugkey \
+          umask 077
+          trap 'rm -f "$KEYSTORE"' EXIT
+          # Disposable key for a test artifact only; no release Secrets are used.
+          keytool -genkeypair -storetype PKCS12 -keystore "$KEYSTORE" -alias performance \
+            -dname 'CN=ColdFront CI Performance Test' -keyalg RSA -keysize 2048 -validity 365 \
+            -storepass android -keypass android
+          "$APKSIGNER" sign --ks "$KEYSTORE" --ks-key-alias performance \
             --ks-pass pass:android --key-pass pass:android --out "$OUTPUT" "$INPUT"
           "$APKSIGNER" verify --verbose --print-certs "$OUTPUT"
 
