@@ -6,5 +6,5 @@ data class AppSettings(
     val darkMode: String,
     val palette: String,
     val predictiveBack: Boolean,
-    val appLanguage: String,
+    val appLanguage: AppLanguage,
 )

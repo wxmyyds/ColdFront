@@ -125,9 +125,11 @@ val LocalSegmentedShapes = compositionLocalOf<ListItemShapes?> { null }
  * 选中或开启状态由行内控件（Switch、下拉勾）表达，因此 selected* 保持常态值。
  */
 @Composable
-fun segmentedRowColors(): ListItemColors {
+fun segmentedRowColors(dimWhenDisabled: Boolean = true): ListItemColors {
     val scheme = MaterialTheme.colorScheme
     val container = optionContainerColor(scheme)
+    val disabledContent = if (dimWhenDisabled) Color.Unspecified else scheme.onSurface
+    val disabledSecondary = if (dimWhenDisabled) Color.Unspecified else scheme.onSurfaceVariant
     return ListItemDefaults.segmentedColors(
         containerColor = container,
         contentColor = scheme.onSurface,
@@ -136,6 +138,11 @@ fun segmentedRowColors(): ListItemColors {
         overlineContentColor = scheme.onSurfaceVariant,
         supportingContentColor = scheme.onSurfaceVariant,
         disabledContainerColor = container,
+        disabledContentColor = disabledContent,
+        disabledLeadingContentColor = disabledSecondary,
+        disabledTrailingContentColor = disabledSecondary,
+        disabledOverlineContentColor = disabledSecondary,
+        disabledSupportingContentColor = disabledSecondary,
         selectedContainerColor = container,
         selectedContentColor = scheme.onSurface,
         selectedLeadingContentColor = scheme.onSurfaceVariant,
@@ -219,19 +226,22 @@ annotation class SegmentedGroupDsl
 @SegmentedGroupDsl
 class SegmentedGroupScope {
     internal class Entry(
-        val key: Any?,
-        val visible: Boolean,
+        val key: Any,
+        val visibility: Boolean?,
         val content: @Composable () -> Unit,
-    )
+    ) {
+        val visible: Boolean get() = visibility != false
+    }
 
     internal val entries = mutableListOf<Entry>()
 
-    /**
-     * 加入一行。[visible] 为 false 时，该行不计入分组数量。外角 16dp 会自动应用到相邻的
-     * 可见行，调用方无需重新计算 index/count。
-     */
-    fun item(key: Any? = null, visible: Boolean = true, content: @Composable () -> Unit) {
-        entries.add(Entry(key ?: entries.size, visible, content))
+    fun item(key: Any? = null, content: @Composable () -> Unit) {
+        entries.add(Entry(key ?: entries.size, visibility = null, content = content))
+    }
+
+    /** 可显隐的行；隐藏时不计入分组圆角和间距。 */
+    fun animatedItem(key: Any, visible: Boolean, content: @Composable () -> Unit) {
+        entries.add(Entry(key, visibility = visible, content = content))
     }
 }
 
@@ -255,6 +265,7 @@ fun SegmentedGroup(
     val visibleCount = entries.count { it.visible }
     if (visibleCount == 0) return
     val motionScheme = MaterialTheme.motionScheme
+    val animateGeometry = entries.any { it.visibility != null }
 
     Column(modifier = modifier) {
         if (!title.isNullOrEmpty()) {
@@ -266,57 +277,60 @@ fun SegmentedGroup(
             )
         }
         Column {
-            entries.forEachIndexed { index, entry ->
-                val visibleIndex = entries.take(index).count { it.visible }
-                val topSpacing by animateDpAsState(
-                    targetValue = if (entry.visible && visibleIndex > 0) SegmentedRowGap else 0.dp,
-                    animationSpec = motionScheme.defaultSpatialSpec(),
-                    label = "segmentedRowSpacing",
-                )
-                val topRadius by animateDpAsState(
-                    targetValue = if (visibleIndex == 0) 16.dp else 4.dp,
-                    animationSpec = motionScheme.defaultSpatialSpec(),
-                    label = "segmentedRowTopRadius",
-                )
-                val bottomRadius by animateDpAsState(
-                    targetValue = if (visibleIndex == visibleCount - 1) 16.dp else 4.dp,
-                    animationSpec = motionScheme.defaultSpatialSpec(),
-                    label = "segmentedRowBottomRadius",
-                )
-                val rowShape = RoundedCornerShape(
-                    topStart = topRadius,
-                    topEnd = topRadius,
-                    bottomStart = bottomRadius,
-                    bottomEnd = bottomRadius,
-                )
-                val morphEnabled = segmentedGroupPressMorph(visibleCount)
-                val rowShapes = ListItemDefaults.shapes(
-                    shape = rowShape,
-                    selectedShape = rowShape,
-                    pressedShape = if (morphEnabled) MaterialTheme.shapes.large else rowShape,
-                    focusedShape = if (morphEnabled) MaterialTheme.shapes.large else rowShape,
-                    hoveredShape = if (morphEnabled) MaterialTheme.shapes.medium else rowShape,
-                )
+            var nextVisibleIndex = 0
+            entries.forEach { entry ->
+                val visibleIndex = nextVisibleIndex
+                if (entry.visible) nextVisibleIndex++
+                val gap = if (entry.visible && visibleIndex > 0) SegmentedRowGap else 0.dp
+                val top = if (visibleIndex == 0) 16.dp else 4.dp
+                val bottom = if (visibleIndex == visibleCount - 1) 16.dp else 4.dp
                 key(entry.key) {
-                    AnimatedVisibility(
-                        visible = entry.visible,
-                        enter = expandVertically(
-                            animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                        ) + fadeIn(
-                            animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                        ),
-                        exit = shrinkVertically(
-                            animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
-                        ) + fadeOut(
-                            animationSpec = motionScheme.defaultEffectsSpec<Float>(),
-                        ),
-                    ) {
-                        Column {
-                            Spacer(Modifier.height(topSpacing))
-                            CompositionLocalProvider(LocalSegmentedShapes provides rowShapes) {
-                                entry.content()
-                            }
+                    val topSpacing = if (animateGeometry) {
+                        animateDpAsState(gap, motionScheme.defaultSpatialSpec(), label = "segmentedRowSpacing").value
+                    } else gap
+                    val topRadius = if (animateGeometry) {
+                        animateDpAsState(top, motionScheme.defaultSpatialSpec(), label = "segmentedRowTopRadius").value
+                    } else top
+                    val bottomRadius = if (animateGeometry) {
+                        animateDpAsState(bottom, motionScheme.defaultSpatialSpec(), label = "segmentedRowBottomRadius").value
+                    } else bottom
+                    val rowShape = RoundedCornerShape(
+                        topStart = topRadius,
+                        topEnd = topRadius,
+                        bottomStart = bottomRadius,
+                        bottomEnd = bottomRadius,
+                    )
+                    val morphEnabled = segmentedGroupPressMorph(visibleCount)
+                    val rowShapes = ListItemDefaults.shapes(
+                        shape = rowShape,
+                        selectedShape = rowShape,
+                        pressedShape = if (morphEnabled) MaterialTheme.shapes.large else rowShape,
+                        focusedShape = if (morphEnabled) MaterialTheme.shapes.large else rowShape,
+                        hoveredShape = if (morphEnabled) MaterialTheme.shapes.medium else rowShape,
+                    )
+                    val row: @Composable () -> Unit = {
+                        if (topSpacing > 0.dp) Spacer(Modifier.height(topSpacing))
+                        CompositionLocalProvider(LocalSegmentedShapes provides rowShapes) {
+                            entry.content()
                         }
+                    }
+                    val visibility = entry.visibility
+                    if (visibility == null) {
+                        row()
+                    } else {
+                        AnimatedVisibility(
+                            visible = visibility,
+                            enter = expandVertically(
+                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
+                            ) + fadeIn(
+                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                            ),
+                            exit = shrinkVertically(
+                                animationSpec = motionScheme.defaultSpatialSpec<IntSize>(),
+                            ) + fadeOut(
+                                animationSpec = motionScheme.defaultEffectsSpec<Float>(),
+                            ),
+                        ) { Column { row() } }
                     }
                 }
             }

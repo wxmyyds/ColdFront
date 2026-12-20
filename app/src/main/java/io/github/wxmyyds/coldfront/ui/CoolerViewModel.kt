@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.wxmyyds.coldfront.ble.BackgroundResume
 import io.github.wxmyyds.coldfront.ble.BleManagerHolder
 import io.github.wxmyyds.coldfront.ble.BleScanDiagnostic
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.AppSettings
 import io.github.wxmyyds.coldfront.data.ProfileRepository
 import io.github.wxmyyds.coldfront.data.ProfileSnapshot
@@ -119,7 +120,7 @@ class CoolerViewModel(app: Application) : AndroidViewModel(app) {
     fun setDarkMode(mode: String) = saveSetting { settingsRepo.setDarkMode(mode) }
     fun setPalette(palette: String) = saveSetting { settingsRepo.setPalette(palette) }
     fun setPredictiveBack(enabled: Boolean) = saveSetting { settingsRepo.setPredictiveBack(enabled) }
-    fun setAppLanguage(language: String) = saveSetting { settingsRepo.setAppLanguage(language) }
+    fun setAppLanguage(language: AppLanguage) = saveSetting { settingsRepo.setAppLanguage(language) }
     fun setDefaultDevice(profileId: String?) = saveSetting { profileRepo.setDefaultProfile(profileId) }
 
     fun refreshBluetoothState(adapterTurningOff: Boolean = false) = ble.refreshScanConditions(adapterTurningOff)

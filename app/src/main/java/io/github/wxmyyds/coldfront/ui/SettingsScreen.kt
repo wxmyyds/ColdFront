@@ -11,17 +11,21 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.wxmyyds.coldfront.R
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.AppSettings
+import io.github.wxmyyds.coldfront.domain.CoolerProfile
 import io.github.wxmyyds.coldfront.ui.component.RowIcon
 import io.github.wxmyyds.coldfront.ui.component.PageScaffold
 import io.github.wxmyyds.coldfront.ui.component.SegmentedDropdownRow
 import io.github.wxmyyds.coldfront.ui.component.SegmentedGroup
 import io.github.wxmyyds.coldfront.ui.component.SegmentedRow
 import io.github.wxmyyds.coldfront.ui.component.SegmentedSwitchRow
+import io.github.wxmyyds.coldfront.ui.component.segmentedRowColors
 import io.github.wxmyyds.coldfront.ui.i18n.LocalStrings
 import io.github.wxmyyds.coldfront.data.PaletteStyles
 
@@ -30,13 +34,8 @@ import io.github.wxmyyds.coldfront.data.PaletteStyles
 @Composable
 fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Unit) {
     val strings = LocalStrings.current
-    val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
-    val profiles = snapshot?.profiles.orEmpty()
-    val defaultDeviceOptions = listOf<String?>(null) + profiles.map { it.id }
-    val defaultDeviceId = snapshot?.defaultProfile?.id
     val dynamicColor = settings.dynamicColor
     val darkMode = settings.darkMode
-    val appLanguage = settings.appLanguage
     val palette = settings.palette
     val predictiveBack = settings.predictiveBack
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -47,15 +46,7 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
         "light" to strings.settingsDarkModeLight,
         "dark" to strings.settingsDarkModeDark,
     )
-    // 使用语言名称本身，让用户在任何界面语言下都能识别。
-    val languageOptions = listOf(
-        "system" to strings.settingsFollowSystem,
-        "zh" to "中文",
-        "en" to "English",
-    )
-    // 未知存储值按跟随系统显示，避免下拉行为空。
     val themeMode = if (themeOptions.any { it.first == darkMode }) darkMode else "system"
-    val language = if (languageOptions.any { it.first == appLanguage }) appLanguage else "system"
 
     PageScaffold(title = strings.settingsTitle) { inner ->
         LazyColumn(
@@ -71,13 +62,8 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                     item(key = "dynamicColor") {
                         SegmentedSwitchRow(
                             title = strings.settingsDynamicColor,
-                            summary = if (supportsDynamicColor) {
-                                strings.settingsDynamicColorDesc
-                            } else if (strings.langIsZh) {
-                                "需要 Android 12 或更高版本"
-                            } else {
-                                "Requires Android 12 or later"
-                            },
+                            summary = if (supportsDynamicColor) strings.settingsDynamicColorDesc
+                                else strings.settingsDynamicColorRequiresS,
                             checked = supportsDynamicColor && dynamicColor,
                             enabled = supportsDynamicColor,
                             onCheckedChange = { if (supportsDynamicColor) vm.setDynamicColor(it) },
@@ -130,31 +116,14 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
                             leadingContent = { RowIcon(R.drawable.materialsymbols_ic_swipe_rounded_filled) },
                         )
                     }
-                    item(key = "defaultDevice", visible = snapshot != null) {
-                        SegmentedDropdownRow(
-                            title = strings.settingsDefaultDevice,
-                            summary = strings.settingsDefaultDeviceDesc,
-                            options = defaultDeviceOptions,
-                            selected = defaultDeviceId,
-                            onSelect = vm::setDefaultDevice,
-                            // 档案删除后选中值会变成 null，不会显示已删除设备。
-                            optionLabel = { id ->
-                                id?.let { profileId ->
-                                    profiles.firstOrNull { it.id == profileId }?.displayName
-                                } ?: strings.settingsDefaultDeviceOff
-                            },
-                            leadingContent = { RowIcon(R.drawable.materialsymbols_ic_bluetooth_rounded_filled) },
-                        )
-                    }
+                    item(key = "defaultDevice") { DefaultDeviceSetting(vm) }
                     item(key = "language") {
                         SegmentedDropdownRow(
                             title = strings.settingsLanguage,
-                            options = languageOptions.map { it.first },
-                            selected = language,
-                            onSelect = { vm.setAppLanguage(it) },
-                            optionLabel = { value ->
-                                languageOptions.firstOrNull { it.first == value }?.second ?: value
-                            },
+                            options = AppLanguage.entries,
+                            selected = settings.appLanguage,
+                            onSelect = vm::setAppLanguage,
+                            optionLabel = { it.autonym ?: strings.settingsFollowSystem },
                             leadingContent = { RowIcon(R.drawable.materialsymbols_ic_language_rounded_filled) },
                         )
                     }
@@ -175,4 +144,27 @@ fun SettingsScreen(vm: CoolerViewModel, settings: AppSettings, onAbout: () -> Un
             }
         }
     }
+}
+
+@Composable
+private fun DefaultDeviceSetting(vm: CoolerViewModel) {
+    val strings = LocalStrings.current
+    val snapshot by vm.profileSnapshot.collectAsStateWithLifecycle()
+    val profiles = snapshot?.profiles.orEmpty()
+    val loaded = snapshot?.profilesLoaded == true
+    val options = remember(profiles) { listOf<CoolerProfile?>(null) + profiles }
+    // Keep the row mounted from the first frame; only its value and interactivity change.
+    SegmentedDropdownRow(
+        title = strings.settingsDefaultDevice,
+        summary = strings.settingsDefaultDeviceDesc,
+        options = options,
+        selected = snapshot?.defaultProfile,
+        enabled = loaded,
+        colors = segmentedRowColors(dimWhenDisabled = false),
+        onSelect = { vm.setDefaultDevice(it?.id) },
+        optionLabel = { profile ->
+            if (!loaded) "—" else profile?.displayName ?: strings.settingsDefaultDeviceOff
+        },
+        leadingContent = { RowIcon(R.drawable.materialsymbols_ic_bluetooth_rounded_filled) },
+    )
 }

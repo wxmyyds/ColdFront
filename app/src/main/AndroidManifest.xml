@@ -57,7 +57,7 @@
             android:name=".service.CoolerTileService"
             android:enabled="true"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher"
+            android:icon="@drawable/ic_launcher_monochrome"
             android:label="ColdFront"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>

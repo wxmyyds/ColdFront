@@ -197,7 +197,7 @@ private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState, isPage
 
     // 按设备能力显示分段开关。组件统一处理分组形状、间距和触感反馈。
     SegmentedGroup {
-        item(key = "smart", visible = state.hasConfirmedConfiguration(CoolerBleConstants.AUTO_MODE_CONTROL_UUID) && state.capabilities.smartControl && state.deviceType?.supportsAutoMode == true) {
+        animatedItem(key = "smart", visible = state.hasConfirmedConfiguration(CoolerBleConstants.AUTO_MODE_CONTROL_UUID) && state.capabilities.smartControl && state.deviceType?.supportsAutoMode == true) {
             SegmentedSwitchRow(
                 title = strings.homeSmart,
                 summary = strings.homeSmartDesc,
@@ -208,7 +208,7 @@ private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState, isPage
                 leadingContent = { RowIcon(R.drawable.materialsymbols_ic_auto_mode_rounded_filled) },
             )
         }
-        item(key = "boost", visible = state.hasConfirmedConfiguration(CoolerBleConstants.BOOST_CONTROL_UUID) && state.capabilities.boostControl) {
+        animatedItem(key = "boost", visible = state.hasConfirmedConfiguration(CoolerBleConstants.BOOST_CONTROL_UUID) && state.capabilities.boostControl) {
             SegmentedSwitchRow(
                 title = strings.homeBoost,
                 summary = strings.homeBoostDesc,
@@ -221,7 +221,7 @@ private fun ConnectedContent(vm: CoolerViewModel, state: CoolerLiveState, isPage
                 leadingContent = { RowIcon(R.drawable.materialsymbols_ic_bolt_rounded_filled) },
             )
         }
-        item(key = "overcold", visible = state.hasConfirmedConfiguration(CoolerBleConstants.PROTECTION_UUID) && state.capabilities.protectionControl) {
+        animatedItem(key = "overcold", visible = state.hasConfirmedConfiguration(CoolerBleConstants.PROTECTION_UUID) && state.capabilities.protectionControl) {
             SegmentedSwitchRow(
                 title = strings.homeOvercold,
                 summary = strings.homeOvercoldDesc,

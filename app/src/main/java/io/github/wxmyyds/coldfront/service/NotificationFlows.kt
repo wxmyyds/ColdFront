@@ -1,5 +1,6 @@
 package io.github.wxmyyds.coldfront.service
 
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.retryStorageReads
 import java.io.IOException
 import kotlinx.coroutines.flow.Flow
@@ -10,6 +11,6 @@ import kotlinx.coroutines.flow.onStart
  * Retry only language reads, not the combined BLE stream. Keep [onStart] outside the retry so a
  * later storage outage retains the last language instead of resetting to the system locale.
  */
-internal fun Flow<String>.recoverNotificationLanguage(
+internal fun Flow<AppLanguage>.recoverNotificationLanguage(
     reportError: (IOException) -> Unit,
-): Flow<String> = retryStorageReads(reportError).onStart { emit("system") }
+): Flow<AppLanguage> = retryStorageReads(reportError).onStart { emit(AppLanguage.SYSTEM) }

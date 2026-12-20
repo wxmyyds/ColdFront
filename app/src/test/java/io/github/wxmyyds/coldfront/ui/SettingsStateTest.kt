@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
+import io.github.wxmyyds.coldfront.data.AppLanguage
 import io.github.wxmyyds.coldfront.data.AppSettings
 import io.github.wxmyyds.coldfront.data.SettingsRepository
 import io.github.wxmyyds.coldfront.data.expectFailure
@@ -34,8 +35,8 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsStateTest {
-    private val first = AppSettings(true, "dark", "vibrant", false, "en")
-    private val second = AppSettings(false, "light", "neutral", true, "zh")
+    private val first = AppSettings(true, "dark", "vibrant", false, AppLanguage.ENGLISH)
+    private val second = AppSettings(false, "light", "neutral", true, AppLanguage.SIMPLIFIED_CHINESE)
 
     @Test
     fun `first read failure reports while loading then retries into one complete ready snapshot`() = runTest {
@@ -185,7 +186,7 @@ class SettingsStateTest {
         stringPreferencesKey("dark_mode") to settings.darkMode,
         stringPreferencesKey("palette") to settings.palette,
         booleanPreferencesKey("predictive_back") to settings.predictiveBack,
-        stringPreferencesKey("app_language") to settings.appLanguage,
+        stringPreferencesKey("app_language") to settings.appLanguage.code,
     ).toPreferences()
 
     private fun repository(snapshots: Flow<Preferences>) = SettingsRepository(object : DataStore<Preferences> {
